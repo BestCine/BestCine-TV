@@ -1,0 +1,19 @@
+{
+  "id": "com.bestcine.tv",
+  "version": "1.0.0",
+  "vendor": "BestCine",
+  "type": "native",
+  "main": "nuvio-proto",
+  "title": "BestCine TV",
+  "icon": "icon-20.png",
+  "largeIcon": "icon-large-20.png",
+  "splashBackground": "splash.png",
+  "resolution": "1920x1080",
+  "bgColor": "#080F22",
+  "iconColor": "#080F22",
+  "disableBackHistoryAPI": true,
+  "requiredPermissions": [
+    "all"
+  ],
+  "nativeLifeCycleInterfaceVersion": 2
+}
