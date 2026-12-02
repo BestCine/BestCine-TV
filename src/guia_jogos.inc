@@ -524,7 +524,7 @@ static int bcJogoParseEspnComp(const char *ev, const char *evFim, const char *co
     snprintf(j.casa, sizeof j.casa, "%s", evNome[0] ? evNome : ligaRotulo);
     snprintf(j.casaLogo, sizeof j.casaLogo, "%s", liderLogo[0] ? liderLogo : (ligaLogo ? ligaLogo : ""));
     if (j.estado != BC_JOGO_BREVE && lider[0]) {
-      snprintf(j.fora, sizeof j.fora, "L\xc3\xadder: %s", lider);
+      snprintf(j.fora, sizeof j.fora, "L\xc3\xad" "der: %s", lider);
     }
   } else {
     for (cIt = comps; cIt; cIt = js_prox(js_fim(cIt)), idxComp++) {
