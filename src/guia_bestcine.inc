@@ -32,11 +32,13 @@
 #define BC_JOGO_GAP        14.0f
 
 static int    bcCatSel;      // 0 = Todos, 1 = Favoritos, 2 = Jogos de hoje, 3.. = cats[k]
-static int    bcZona = 1;    // 0 = sidebar categorias, 1 = grade canais/jogos, 2 = botoes topo
+static int    bcZona = 1;    // 0 = sidebar, 1 = grade/jogos, 2 = botoes topo, 3 = filtro esportes
 static int    bcGridFoco;
 static int    bcJogoSel;
 static int    bcJogoAberto = -1;
 static int    bcJogoChipSel = -1;
+static int    bcSportFiltro = -1; // -1 = Todos, 0..BC_ESPORTE_N-1
+static int    bcSportChipFoco = 0;
 static int    bcTopoFoco;    // 0 = Buscar, 1 = Atualizar
 static float  bcRolCat, bcVelCat;
 static float  bcRolGrid, bcVelGrid;
@@ -193,28 +195,80 @@ static GCanal *bcListaCanal(int idx) {
   return NULL;
 }
 
+static int bcJogosSportChips(int *outEsportes, int *outCounts) {
+  int counts[BC_ESPORTE_N];
+  int w = 0;
+  if (!bcJogosPubPronto && bcJogosPubN == 0) return 0;
+  for (int e = 0; e < BC_ESPORTE_N; e++) counts[e] = 0;
+  for (int i = 0; i < bcJogosPubN; i++) {
+    int e = bcJogosPub[i].esporte;
+    if (e >= 0 && e < BC_ESPORTE_N) counts[e]++;
+  }
+  if (outEsportes) outEsportes[w] = -1;
+  if (outCounts) outCounts[w] = bcJogosPubN;
+  w++;
+  for (int e = 0; e < BC_ESPORTE_N; e++) {
+    if (outEsportes) outEsportes[w] = e;
+    if (outCounts) outCounts[w] = counts[e];
+    w++;
+  }
+  return w;
+}
+
+static int bcJogosVisiveisN(void) {
+  if (bcSportFiltro < 0) return bcJogosPubN;
+  int c = 0;
+  for (int i = 0; i < bcJogosPubN; i++) {
+    if (bcJogosPub[i].esporte == bcSportFiltro) c++;
+  }
+  return c;
+}
+
+static int bcJogosVisivelIdx(int visIdx) {
+  if (visIdx < 0) return -1;
+  if (bcSportFiltro < 0) return visIdx < bcJogosPubN ? visIdx : -1;
+  int seen = 0;
+  for (int i = 0; i < bcJogosPubN; i++) {
+    if (bcJogosPub[i].esporte == bcSportFiltro) {
+      if (seen == visIdx) return i;
+      seen++;
+    }
+  }
+  return -1;
+}
+
 static void bcAjustarFoco(void) {
   int tot = bcTotalCats(), n;
   if (bcCatSel >= tot) bcCatSel = 0;
   if (bcCatSel < 0) bcCatSel = 0;
   if (bcCatSel == BC_CAT_JOGOS) {
-    if (bcJogosPubN <= 0) {
+    int chipsN = bcJogosSportChips(NULL, NULL);
+    if (chipsN <= 0) {
+      bcSportChipFoco = 0;
+      if (bcZona == 3) bcZona = 1;
+    } else if (bcSportChipFoco >= chipsN) {
+      bcSportChipFoco = chipsN - 1;
+    }
+    int vn = bcJogosVisiveisN();
+    if (vn <= 0) {
       bcJogoSel = 0;
       bcJogoAberto = -1;
       bcJogoChipSel = -1;
     } else {
-      if (bcJogoSel >= bcJogosPubN) bcJogoSel = bcJogosPubN - 1;
+      if (bcJogoSel >= vn) bcJogoSel = vn - 1;
       if (bcJogoSel < 0) bcJogoSel = 0;
-      if (bcJogoAberto >= bcJogosPubN) bcJogoAberto = -1;
+      if (bcJogoAberto >= vn) bcJogoAberto = -1;
       if (bcJogoAberto != bcJogoSel) bcJogoChipSel = -1;
       else if (bcJogoAberto >= 0) {
-        int nc = bcJogosPub[bcJogoAberto].nCanais;
+        int absIdx = bcJogosVisivelIdx(bcJogoAberto);
+        int nc = absIdx >= 0 ? bcJogosPub[absIdx].nCanais : 0;
         if (nc <= 0) bcJogoChipSel = -1;
         else if (bcJogoChipSel >= nc) bcJogoChipSel = nc - 1;
       }
     }
     return;
   }
+  if (bcZona == 3) bcZona = 1;
   n = bcListaN();
   if (n <= 0) bcGridFoco = 0;
   else if (bcGridFoco >= n) bcGridFoco = n - 1;
@@ -248,15 +302,16 @@ static void bcAlternarFavoritoAtual(void) {
 }
 
 static int bcAreaDireitaTemItens(void) {
-  return bcCatSel == BC_CAT_JOGOS ? (bcJogosPubN > 0) : (bcListaN() > 0);
+  return bcCatSel == BC_CAT_JOGOS ? (bcJogosVisiveisN() > 0) : (bcListaN() > 0);
 }
 
-static void bcJogoAbrirChip(int jogoIdx, int chipIdx) {
+static void bcJogoAbrirChip(int visIdx, int chipIdx) {
   const char *emissora;
   GCanal *c;
-  if (jogoIdx < 0 || jogoIdx >= bcJogosPubN) return;
-  if (chipIdx < 0 || chipIdx >= bcJogosPub[jogoIdx].nCanais) return;
-  emissora = bcJogosPub[jogoIdx].canais[chipIdx];
+  int absIdx = bcJogosVisivelIdx(visIdx);
+  if (absIdx < 0 || absIdx >= bcJogosPubN) return;
+  if (chipIdx < 0 || chipIdx >= bcJogosPub[absIdx].nCanais) return;
+  emissora = bcJogosPub[absIdx].canais[chipIdx];
   c = bcJogoCasarCanal(emissora);
   if (c) {
     pedirCanal(c);
@@ -264,6 +319,27 @@ static void bcJogoAbrirChip(int jogoIdx, int chipIdx) {
   }
   bcJogoTermoBusca(emissora, buscaTexto, sizeof buscaTexto);
   buscaAbrir();
+}
+
+static void bcPonteiroSportFocar(int i, int b) {
+  (void)b;
+  int esp[BC_ESPORTE_N + 1];
+  int cn = bcJogosSportChips(esp, NULL);
+  if (i >= 0 && i < cn) {
+    bcZona = 3;
+    bcSportChipFoco = i;
+  }
+}
+static void bcPonteiroSportAtivar(int i, int b) {
+  (void)b;
+  int esp[BC_ESPORTE_N + 1];
+  int cn = bcJogosSportChips(esp, NULL);
+  if (i >= 0 && i < cn) {
+    bcZona = 3;
+    bcSportChipFoco = i;
+    bcSportFiltro = (bcSportFiltro == esp[i] && esp[i] >= 0) ? -1 : esp[i];
+    bcJogoSel = 0; bcJogoAberto = -1; bcJogoChipSel = -1; bcRolJogos = 0.0f; bcVelJogos = 0.0f;
+  }
 }
 
 static void bcPonteiroCatFocar(int i, int b) {
@@ -298,7 +374,7 @@ static void bcPonteiroTopoAtivar(int i, int b) {
 
 static void bcPonteiroJogoFocar(int i, int b) {
   (void)b;
-  if (i < 0 || i >= bcJogosPubN) return;
+  if (i < 0 || i >= bcJogosVisiveisN()) return;
   bcZona = 1;
   bcJogoSel = i;
   if (bcJogoAberto != i) bcJogoChipSel = -1;
@@ -306,15 +382,16 @@ static void bcPonteiroJogoFocar(int i, int b) {
 
 static void bcPonteiroJogoAtivar(int i, int b) {
   (void)b;
-  if (i < 0 || i >= bcJogosPubN) return;
+  if (i < 0 || i >= bcJogosVisiveisN()) return;
   bcZona = 1;
   bcJogoSel = i;
   if (bcJogoAberto == i) {
     bcJogoAberto = -1;
     bcJogoChipSel = -1;
   } else {
+    int absIdx = bcJogosVisivelIdx(i);
     bcJogoAberto = i;
-    bcJogoChipSel = bcJogosPub[i].nCanais > 0 ? 0 : -1;
+    bcJogoChipSel = (absIdx >= 0 && bcJogosPub[absIdx].nCanais > 0) ? 0 : -1;
   }
 }
 
@@ -365,9 +442,10 @@ static void bcGradeAbrir(void) {
   bcZona = bcAreaDireitaTemItens() ? 1 : 0;
 }
 
-static float bcJogosYDe(int idx) {
+static float bcJogosYDe(int visIdx) {
   float y = 0.0f;
-  for (int i = 0; i < idx && i < bcJogosPubN; i++) {
+  int vn = bcJogosVisiveisN();
+  for (int i = 0; i < visIdx && i < vn; i++) {
     y += (i == bcJogoAberto ? BC_JOGO_H_ABERTO : BC_JOGO_H_FECHADO) + BC_JOGO_GAP;
   }
   return y;
@@ -399,8 +477,10 @@ static void bcGradeAtualizar(float dt, Uint32 agora) {
 
   // Rolagem suave dos Jogos de hoje
   if (bcCatSel == BC_CAT_JOGOS) {
-    float areaH = BC_GRID_BOT - BC_GRID_TOP;
-    float totalH = bcJogosYDe(bcJogosPubN) + 40.0f;
+    int vn = bcJogosVisiveisN();
+    float barH = bcJogosSportChips(NULL, NULL) > 0 ? 54.0f : 0.0f;
+    float areaH = BC_GRID_BOT - (BC_GRID_TOP + barH);
+    float totalH = bcJogosYDe(vn) + 40.0f;
     float selH = (bcJogoSel == bcJogoAberto) ? BC_JOGO_H_ABERTO : BC_JOGO_H_FECHADO;
     float alvo = bcJogosYDe(bcJogoSel) - areaH * 0.35f + selH * 0.5f;
     float maxR = totalH - areaH;
@@ -435,21 +515,25 @@ static int bcGradeEvento(const SDL_Event *e) {
       if (bcOkDesde && !bcOkLongo) {
         if (bcZona == 1) {
           if (bcCatSel == BC_CAT_JOGOS) {
-            if (bcJogoSel >= 0 && bcJogoSel < bcJogosPubN) {
+            int vn = bcJogosVisiveisN();
+            if (bcJogoSel >= 0 && bcJogoSel < vn) {
               if (bcJogoAberto == bcJogoSel && bcJogoChipSel >= 0) {
                 bcJogoAbrirChip(bcJogoSel, bcJogoChipSel);
               } else if (bcJogoAberto == bcJogoSel) {
                 bcJogoAberto = -1;
                 bcJogoChipSel = -1;
               } else {
+                int absIdx = bcJogosVisivelIdx(bcJogoSel);
                 bcJogoAberto = bcJogoSel;
-                bcJogoChipSel = bcJogosPub[bcJogoSel].nCanais > 0 ? 0 : -1;
+                bcJogoChipSel = (absIdx >= 0 && bcJogosPub[absIdx].nCanais > 0) ? 0 : -1;
               }
             }
           } else {
             GCanal *c = bcListaCanal(bcGridFoco);
             if (c) pedirCanal(c);
           }
+        } else if (bcZona == 3) {
+          bcPonteiroSportAtivar(bcSportChipFoco, 1);
         } else if (bcZona == 0) {
           if (bcAreaDireitaTemItens()) bcZona = 1;
         } else if (bcZona == 2) {
@@ -501,6 +585,7 @@ static int bcGradeEvento(const SDL_Event *e) {
     else if (k == SDLK_PAGEDOWN) bcSelecionarCat(bcCatSel + 8);
     else if (k == SDLK_RIGHT) {
       if (bcAreaDireitaTemItens()) bcZona = 1;
+      else if (bcCatSel == BC_CAT_JOGOS && bcJogosSportChips(NULL, NULL) > 0) bcZona = 3;
       else { bcZona = 2; bcTopoFoco = 0; }
     }
     return 1;
@@ -513,21 +598,46 @@ static int bcGradeEvento(const SDL_Event *e) {
     } else if (k == SDLK_RIGHT) {
       if (bcTopoFoco < 1) bcTopoFoco++;
     } else if (k == SDLK_DOWN) {
-      if (bcAreaDireitaTemItens()) bcZona = 1;
+      if (bcCatSel == BC_CAT_JOGOS && bcJogosSportChips(NULL, NULL) > 0) {
+        bcZona = 3;
+      } else if (bcAreaDireitaTemItens()) {
+        bcZona = 1;
+      } else {
+        bcZona = 0;
+      }
+    }
+    return 1;
+  }
+
+  if (bcZona == 3) {
+    int chipsN = bcJogosSportChips(NULL, NULL);
+    if (chipsN <= 0 || bcCatSel != BC_CAT_JOGOS) { bcZona = 1; return 1; }
+    if (k == SDLK_LEFT) {
+      if (bcSportChipFoco > 0) bcSportChipFoco--;
       else bcZona = 0;
+    } else if (k == SDLK_RIGHT) {
+      if (bcSportChipFoco + 1 < chipsN) bcSportChipFoco++;
+    } else if (k == SDLK_UP) {
+      bcZona = 2;
+      bcTopoFoco = 0;
+    } else if (k == SDLK_DOWN) {
+      if (bcAreaDireitaTemItens()) bcZona = 1;
     }
     return 1;
   }
 
   if (bcCatSel == BC_CAT_JOGOS) {
-    if (bcJogosPubN <= 0) { bcZona = 0; return 1; }
+    int vn = bcJogosVisiveisN();
+    if (vn <= 0) { bcZona = 0; return 1; }
+    int absSel = bcJogosVisivelIdx(bcJogoSel);
+    int ncSel = absSel >= 0 ? bcJogosPub[absSel].nCanais : 0;
     if (k == SDLK_LEFT) {
       if (bcJogoAberto == bcJogoSel && bcJogoChipSel > 0) bcJogoChipSel--;
       else bcZona = 0;
     } else if (k == SDLK_RIGHT) {
-      if (bcJogoAberto == bcJogoSel && bcJogosPub[bcJogoSel].nCanais > 0) {
+      if (bcJogoAberto == bcJogoSel && ncSel > 0) {
         if (bcJogoChipSel < 0) bcJogoChipSel = 0;
-        else if (bcJogoChipSel + 1 < bcJogosPub[bcJogoSel].nCanais) bcJogoChipSel++;
+        else if (bcJogoChipSel + 1 < ncSel) bcJogoChipSel++;
       }
     } else if (k == SDLK_UP) {
       if (bcJogoAberto == bcJogoSel && bcJogoChipSel >= 0) {
@@ -535,14 +645,16 @@ static int bcGradeEvento(const SDL_Event *e) {
       } else if (bcJogoSel > 0) {
         bcJogoSel--;
         bcJogoChipSel = -1;
+      } else if (bcJogosSportChips(NULL, NULL) > 0) {
+        bcZona = 3;
       } else {
         bcZona = 2;
         bcTopoFoco = 0;
       }
     } else if (k == SDLK_DOWN) {
-      if (bcJogoAberto == bcJogoSel && bcJogosPub[bcJogoSel].nCanais > 0 && bcJogoChipSel < 0) {
+      if (bcJogoAberto == bcJogoSel && ncSel > 0 && bcJogoChipSel < 0) {
         bcJogoChipSel = 0;
-      } else if (bcJogoSel + 1 < bcJogosPubN) {
+      } else if (bcJogoSel + 1 < vn) {
         bcJogoSel++;
         bcJogoChipSel = -1;
       }
@@ -552,7 +664,7 @@ static int bcGradeEvento(const SDL_Event *e) {
       bcJogoChipSel = -1;
     } else if (k == SDLK_PAGEDOWN) {
       bcJogoSel += 5;
-      if (bcJogoSel >= bcJogosPubN) bcJogoSel = bcJogosPubN - 1;
+      if (bcJogoSel >= vn) bcJogoSel = vn - 1;
       bcJogoChipSel = -1;
     }
     return 1;
@@ -586,40 +698,85 @@ static int bcGradeEvento(const SDL_Event *e) {
 }
 
 static void bcDesenharJogos(float a) {
-  gfx_recorte(BC_MAIN_X - 8.0f, BC_GRID_TOP - 8.0f, BC_MAIN_W + 16.0f, BC_GRID_BOT - BC_GRID_TOP + 16.0f);
+  int sportEsp[BC_ESPORTE_N + 1], sportCnt[BC_ESPORTE_N + 1];
+  int chipsN = bcJogosSportChips(sportEsp, sportCnt);
+  float listTop = BC_GRID_TOP + (chipsN > 0 ? 54.0f : 0.0f);
+  int vn = bcJogosVisiveisN();
+
+  if (chipsN > 0) {
+    float cx = BC_MAIN_X;
+    for (int ci = 0; ci < chipsN; ci++) {
+      char rot[64];
+      TxtLinha cl;
+      float cw;
+      GfxRect chip;
+      int ativo = (sportEsp[ci] == bcSportFiltro);
+      int foc = (bcZona == 3 && bcSportChipFoco == ci);
+      if (sportEsp[ci] < 0) snprintf(rot, sizeof rot, "Todos (%d)", sportCnt[ci]);
+      else snprintf(rot, sizeof rot, "%s (%d)", bcEsporteNome(sportEsp[ci]), sportCnt[ci]);
+      cl = txt_linha_corta(TXT_CAPTION, rot,
+                           ativo || foc ? 245 : 186, ativo || foc ? 247 : 198, ativo || foc ? 252 : 216, 255, 220.0f);
+      cw = (float)cl.w + 28.0f;
+      if (cx + cw > BC_MAIN_X + BC_MAIN_W) break;
+      chip = (GfxRect){ cx, BC_GRID_TOP, cw, 40.0f };
+      if (a > 0.99f) {
+        ponteiro_alvo_faixa(chip.x, chip.y, chip.w, chip.h, BC_GRID_TOP - 4.0f, BC_GRID_TOP + 46.0f,
+                            bcPonteiroSportFocar, bcPonteiroSportAtivar, ci, 0);
+      }
+      gfx_cor(chip, 0.5f,
+              foc ? 0.118f : (ativo ? 0.090f : 0.063f),
+              foc ? 0.420f : (ativo ? 0.250f : 0.086f),
+              foc ? 1.0f   : (ativo ? 0.520f : 0.145f), a);
+      if (foc) gfx_anel(chip, 0.5f, 2.5f, 1.0f, 1.0f, 1.0f, 0.92f * a);
+      else if (ativo) gfx_anel(chip, 0.5f, 1.5f, 0.231f, 0.510f, 0.965f, 0.85f * a);
+      else gfx_anel(chip, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 0.10f * a);
+      txt_desenhar_alpha(cl, chip.x + 14.0f, chip.y + (chip.h - (float)cl.h) * 0.5f, a);
+      cx += cw + 10.0f;
+    }
+  }
+
+  gfx_recorte(BC_MAIN_X - 8.0f, listTop - 8.0f, BC_MAIN_W + 16.0f, BC_GRID_BOT - listTop + 16.0f);
   if (bcJogosPubCarregando && bcJogosPubN == 0) {
     TxtLinha l = txt_linha_corta(TXT_BODY, "Carregando jogos de hoje…", 160, 174, 192, 255, BC_MAIN_W - 80.0f);
-    txt_desenhar_alpha(l, BC_MAIN_X + (BC_MAIN_W - (float)l.w) * 0.5f, BC_GRID_TOP + 220.0f, a);
+    txt_desenhar_alpha(l, BC_MAIN_X + (BC_MAIN_W - (float)l.w) * 0.5f, listTop + 200.0f, a);
     gfx_sem_recorte();
     return;
   }
   if (bcJogosPubFalhou && bcJogosPubN == 0) {
     TxtLinha l = txt_linha_corta(TXT_BODY, "Não foi possível carregar os jogos de hoje. Pressione Atualizar.", 160, 174, 192, 255, BC_MAIN_W - 80.0f);
-    txt_desenhar_alpha(l, BC_MAIN_X + (BC_MAIN_W - (float)l.w) * 0.5f, BC_GRID_TOP + 220.0f, a);
+    txt_desenhar_alpha(l, BC_MAIN_X + (BC_MAIN_W - (float)l.w) * 0.5f, listTop + 200.0f, a);
     gfx_sem_recorte();
     return;
   }
-  if (bcJogosPubN == 0) {
-    TxtLinha l = txt_linha_corta(TXT_BODY, "Nenhum jogo encontrado para hoje.", 160, 174, 192, 255, BC_MAIN_W - 80.0f);
-    txt_desenhar_alpha(l, BC_MAIN_X + (BC_MAIN_W - (float)l.w) * 0.5f, BC_GRID_TOP + 220.0f, a);
+  if (vn == 0) {
+    char msg[128];
+    if (bcJogosPubN == 0 || bcSportFiltro < 0) {
+      snprintf(msg, sizeof msg, "Nenhum jogo encontrado para hoje.");
+    } else {
+      snprintf(msg, sizeof msg, "Nenhum evento de %s encontrado para hoje.", bcEsporteNome(bcSportFiltro));
+    }
+    TxtLinha l = txt_linha_corta(TXT_BODY, msg, 160, 174, 192, 255, BC_MAIN_W - 80.0f);
+    txt_desenhar_alpha(l, BC_MAIN_X + (BC_MAIN_W - (float)l.w) * 0.5f, listTop + 200.0f, a);
     gfx_sem_recorte();
     return;
   }
 
-  for (int j = 0; j < bcJogosPubN; j++) {
-    const BcJogo *m = &bcJogosPub[j];
+  for (int j = 0; j < vn; j++) {
+    int absIdx = bcJogosVisivelIdx(j);
+    const BcJogo *m = absIdx >= 0 ? &bcJogosPub[absIdx] : NULL;
+    if (!m) continue;
     int aberto = (j == bcJogoAberto);
     int focCard = (bcZona == 1 && j == bcJogoSel && (!aberto || bcJogoChipSel < 0));
     float h = aberto ? BC_JOGO_H_ABERTO : BC_JOGO_H_FECHADO;
-    float y = BC_GRID_TOP + bcJogosYDe(j) - bcRolJogos;
+    float y = listTop + bcJogosYDe(j) - bcRolJogos;
     GfxRect card = { BC_MAIN_X, y, BC_MAIN_W, h };
 
-    if (y + h < BC_GRID_TOP - 10.0f) continue;
+    if (y + h < listTop - 10.0f) continue;
     if (y > BC_GRID_BOT + 10.0f) break;
 
     if (a > 0.99f) {
       ponteiro_alvo_faixa(card.x, card.y, card.w, aberto ? BC_JOGO_H_FECHADO : h,
-                          BC_GRID_TOP, BC_GRID_BOT,
+                          listTop, BC_GRID_BOT,
                           bcPonteiroJogoFocar, bcPonteiroJogoAtivar, j, 0);
     }
 
@@ -644,7 +801,13 @@ static void bcDesenharJogos(float a) {
         lx += 36.0f;
       }
       {
-        TxtLinha lg = txt_linha_corta(TXT_CAPTION, m->liga, 160, 178, 200, 255, 900.0f);
+        char ligaTit[112];
+        if (m->esporte != BC_ESPORTE_FUTEBOL) {
+          snprintf(ligaTit, sizeof ligaTit, "%s \xc2\xb7 %s", bcEsporteNome(m->esporte), m->liga);
+        } else {
+          snprintf(ligaTit, sizeof ligaTit, "%s", m->liga);
+        }
+        TxtLinha lg = txt_linha_corta(TXT_CAPTION, ligaTit, 160, 178, 200, 255, 900.0f);
         txt_desenhar_alpha(lg, lx, y + 15.0f, a);
       }
       {
@@ -739,9 +902,11 @@ static void bcDesenharJogos(float a) {
 
   // Rodape da fonte abaixo do ultimo card visivel
   {
-    float fy = BC_GRID_TOP + bcJogosYDe(bcJogosPubN) - bcRolJogos + 4.0f;
-    if (fy >= BC_GRID_TOP && fy < BC_GRID_BOT - 24.0f) {
-      const char *fonteTxt = (bcJogosPubFonte == BC_JOGOS_FONTE_ESPN) ? "Placares: ESPN." : "Jogos e canais: FutebolnaTV.";
+    float fy = listTop + bcJogosYDe(vn) - bcRolJogos + 4.0f;
+    if (fy >= listTop && fy < BC_GRID_BOT - 24.0f) {
+      const char *fonteTxt = (bcJogosPubFonte == BC_JOGOS_FONTE_HIBRIDO)
+        ? "Jogos e canais: FutebolnaTV e ESPN."
+        : (bcJogosPubFonte == BC_JOGOS_FONTE_ESPN) ? "Placares e eventos: ESPN." : "Jogos e canais: FutebolnaTV.";
       TxtLinha ft = txt_linha(TXT_MINI, fonteTxt, 148, 163, 184, 255);
       txt_desenhar_alpha(ft, BC_MAIN_X + 6.0f, fy, a);
     }

@@ -150,9 +150,11 @@ int prox_para_item(const CatItem *ci, const CatEp *eps, int n,
   return 0;
 }
 
-int prox_seguinte(const CatItem *ci, const CatEp *eps, int n, int limiarPct,
-                  long long agoraMs, ProxSugestao *saida) {
+int prox_seguinte_ext(const CatItem *ci, const CatEp *eps, int n, int limiarPct,
+                      long long agoraMs, int incluirFuturos,
+                      ProxSugestao *saida, long long *estreiaMsOut) {
   int ancora, i;
+  if (estreiaMsOut) *estreiaMsOut = PROX_SEM_DATA;
   if (!ci || !saida) return 0;
   if (strcmp(ci->tipo, "series")) return 0;
   if (ci->temporada < 0 || ci->episodio <= 0) return 0;
@@ -164,14 +166,20 @@ int prox_seguinte(const CatItem *ci, const CatEp *eps, int n, int limiarPct,
     long long quando;
     if (!valido(&eps[i]) && !(ci->temporada == 0 && eps[i].temporada == 0 && eps[i].episodio > 0)) continue;
     quando = prox_episodio_data_ms(&eps[i]);
-    if (quando != PROX_SEM_DATA && quando > agoraMs) return 0;   // nao foi ao ar
+    if (quando != PROX_SEM_DATA && quando > agoraMs && !incluirFuturos) return 0;   // nao foi ao ar
     saida->temporada = eps[i].temporada;
     saida->episodio  = eps[i].episodio;
     snprintf(saida->nome, sizeof saida->nome, "%s", eps[i].nome);
     snprintf(saida->data, sizeof saida->data, "%s", eps[i].data);
+    if (estreiaMsOut) *estreiaMsOut = quando;
     return 1;
   }
   return 0;
+}
+
+int prox_seguinte(const CatItem *ci, const CatEp *eps, int n, int limiarPct,
+                  long long agoraMs, ProxSugestao *saida) {
+  return prox_seguinte_ext(ci, eps, n, limiarPct, agoraMs, 0, saida, NULL);
 }
 
 int prox_indice_seguinte(const CatEp *eps, int n, int t, int e) {

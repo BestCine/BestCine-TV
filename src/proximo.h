@@ -140,6 +140,13 @@ int prox_para_item(const CatItem *ci, const CatEp *eps, int n,
 int prox_seguinte(const CatItem *ci, const CatEp *eps, int n, int limiarPct,
                   long long agoraMs, ProxSugestao *saida);
 
+// Variante para exibicao de card que opcionalmente inclui o proximo episodio
+// mesmo quando ainda nao foi ao ar (`incluirFuturos`), devolvendo em
+// `estreiaMsOut` a data de estreia UTC (ou PROX_SEM_DATA).
+int prox_seguinte_ext(const CatItem *ci, const CatEp *eps, int n, int limiarPct,
+                      long long agoraMs, int incluirFuturos,
+                      ProxSugestao *saida, long long *estreiaMsOut);
+
 // O EPISODIO SEGUINTE a (temporada, episodio) que esta tocando: o menor par
 // ESTRITAMENTE maior, nao "o indice seguinte" (2.0.3). Indice em `eps` ou -1.
 //   - fim da temporada cai no primeiro episodio da seguinte que exista;

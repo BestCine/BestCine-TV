@@ -106,7 +106,18 @@ int main(void) {
     assert(cwo_data_curta(1799107200000LL, agora, 1, 0, b, sizeof b) && !strcmp(b, "Jan 5, 2027"));
     // Dia pelo UTC: 23:30Z de 20/10 e dia 20, qualquer que seja o fuso da TV.
     assert(cwo_data_curta(1792539000000LL, agora, 0, 0, b, sizeof b) && !strcmp(b, "20 out"));
-    assert(!cwo_data_curta(CWO_SEM_DATA, agora, 0, 0, b, sizeof b) && !b[0]); }
+    assert(!cwo_data_curta(CWO_SEM_DATA, agora, 0, 0, b, sizeof b) && !b[0]);
+    // Contagem regressiva em dias (0 = hoje, 1 = amanha, 2..7 = em X dias, >7 = data).
+    assert(cwo_dias_ate(agora, agora) == 0);
+    assert(cwo_dias_ate(agora + DIA, agora) == 1);
+    assert(cwo_dias_ate(agora + 5 * DIA, agora) == 5);
+    assert(cwo_dias_ate(agora - DIA, agora) == -1);
+    assert(cwo_dias_ate(CWO_SEM_DATA, agora) == -1);
+    assert(cwo_quando_estreia(agora, agora, 0, 0, "hoje", "amanhã", "em %d dias", b, sizeof b) && !strcmp(b, "hoje"));
+    assert(cwo_quando_estreia(agora + DIA, agora, 0, 0, "hoje", "amanhã", "em %d dias", b, sizeof b) && !strcmp(b, "amanhã"));
+    assert(cwo_quando_estreia(agora + 4 * DIA, agora, 0, 0, "hoje", "amanhã", "em %d dias", b, sizeof b) && !strcmp(b, "em 4 dias"));
+    assert(cwo_quando_estreia(agora + 4 * DIA, agora, 0, 1, "hoje", "amanhã", "em %d dias", b, sizeof b) && !strcmp(b, "EM 4 DIAS"));
+    assert(cwo_quando_estreia(brothers, agora, 0, 0, "hoje", "amanhã", "em %d dias", b, sizeof b) && !strcmp(b, "21 out")); }
   puts("ok  rotulo do futuro: 21 out / Oct 21, ano so quando outro, UTC");
 
   // #199: temporada nova da conta so com data e ate 7 dias a frente.

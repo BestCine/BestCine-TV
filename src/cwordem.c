@@ -142,6 +142,43 @@ int cwo_data_curta(long long estreiaMs, long long agoraMs, int idioma, int maius
   return 1;
 }
 
+int cwo_dias_ate(long long estreiaMs, long long agoraMs) {
+  const long long DIA = 86400000LL;
+  long long diaE, diaA, diff;
+  if (estreiaMs == CWO_SEM_DATA) return -1;
+  diaE = estreiaMs >= 0 ? estreiaMs / DIA : (estreiaMs - (DIA - 1)) / DIA;
+  diaA = agoraMs >= 0 ? agoraMs / DIA : (agoraMs - (DIA - 1)) / DIA;
+  diff = diaE - diaA;
+  if (diff < 0) return -1;
+  return diff > INT_MAX ? INT_MAX : (int)diff;
+}
+
+int cwo_quando_estreia(long long estreiaMs, long long agoraMs, int idioma, int maiusc,
+                       const char *hoje, const char *amanha, const char *emDiasFmt,
+                       char *dst, size_t cap) {
+  int dias;
+  char tmp[48];
+  if (!dst || cap < 1) return 0;
+  dst[0] = 0;
+  dias = cwo_dias_ate(estreiaMs, agoraMs);
+  if (dias < 0) return 0;
+  if (dias == 0 && hoje && hoje[0])
+    snprintf(tmp, sizeof tmp, "%s", hoje);
+  else if (dias == 1 && amanha && amanha[0])
+    snprintf(tmp, sizeof tmp, "%s", amanha);
+  else if (dias >= 2 && dias <= 7 && emDiasFmt && emDiasFmt[0]) {
+    const char *ph = strstr(emDiasFmt, "%d");
+    if (ph)
+      snprintf(tmp, sizeof tmp, "%.*s%d%s", (int)(ph - emDiasFmt), emDiasFmt, dias, ph + 2);
+    else
+      snprintf(tmp, sizeof tmp, "%s", emDiasFmt);
+  } else
+    return cwo_data_curta(estreiaMs, agoraMs, idioma, maiusc, dst, cap);
+  if (maiusc) idioma_maiusc_em(idioma, dst, cap, tmp);
+  else snprintf(dst, cap, "%s", tmp);
+  return dst[0] != 0;
+}
+
 // --- "A seguir" da conta -----------------------------------------------------
 // PROX_MAX_BUSCAS (24) e o teto de sementes por rodada; 32 da folga.
 #define CWO_CONTA_MAX 32

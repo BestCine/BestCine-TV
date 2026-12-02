@@ -3854,6 +3854,58 @@ static void localizarContinuarPublicado(void);
 // (shouldUseSupabaseWatchProgressSync) e quando sync.c os aplica. Com um deles
 // vinculado, o "a seguir" ja vem dele.
 #define CONTA_JANELA_MS (60LL * 24 * 3600 * 1000)
+static void acrescentarSementesLocais(ContaSemente *sem, int *nSemPtr, int maxSem) {
+  int k = prog_ler(contRegs, PROG_MAX);
+  int concl = ajustes_cw_concluido();
+  int doMaisAlto = ajustes_cw_do_episodio_mais_alto();
+  int i, j;
+  for (i = 0; i < k; i++) {
+    const ProgRegistro *r = &contRegs[i];
+    double p;
+    int dup = 0, pausada = 0, sIdx = -1;
+    if (r->episodio <= 0 || r->temporada < 0 || r->durSeg < 60.0 || !r->contentId[0]) continue;
+    for (j = 0; j < i; j++) {
+      if (contRegs[j].episodio > 0 && !strcmp(contRegs[j].contentId, r->contentId)) {
+        dup = 1;
+        break;
+      }
+    }
+    if (dup && !doMaisAlto) continue;
+    p = r->posSeg / r->durSeg;
+    if (p * 100.0 < concl) continue;
+    for (j = 0; j < k; j++) {
+      const ProgRegistro *o = &contRegs[j];
+      double po;
+      if (o->episodio <= 0 || o->durSeg < 60.0 || strcmp(o->contentId, r->contentId)) continue;
+      po = o->posSeg / o->durSeg;
+      if (prog_inicio_continuar(o, ajustes_cw_minimo()) && po * 100.0 < concl) {
+        pausada = 1;
+        break;
+      }
+    }
+    if (pausada) continue;
+    for (j = 0; j < *nSemPtr; j++) {
+      if (!strcmp(sem[j].id, r->contentId)) { sIdx = j; break; }
+    }
+    if (sIdx >= 0) {
+      int proxT = r->temporada, proxE = r->episodio + 1;
+      int maiorEp = (proxT > sem[sIdx].temporada) ||
+                    (proxT == sem[sIdx].temporada && proxE > sem[sIdx].episodio);
+      if (r->lastWatchedMs > sem[sIdx].vistoMs || (doMaisAlto && maiorEp)) {
+        sem[sIdx].temporada = proxT;
+        sem[sIdx].episodio = proxE;
+        if (r->lastWatchedMs > sem[sIdx].vistoMs) sem[sIdx].vistoMs = r->lastWatchedMs;
+      }
+      continue;
+    }
+    if (*nSemPtr >= maxSem) continue;
+    snprintf(sem[*nSemPtr].id, sizeof sem[*nSemPtr].id, "%s", r->contentId);
+    sem[*nSemPtr].temporada = r->temporada;
+    sem[*nSemPtr].episodio = r->episodio + 1;
+    sem[*nSemPtr].vistoMs = r->lastWatchedMs;
+    (*nSemPtr)++;
+  }
+}
 static int contaASeguir(CatItem *lista, int n, int max, int comOutraFonte) {
   static ContaSemente sem[PROX_MAX_BUSCAS];
   static const char *ids[PROX_MAX_BUSCAS];
@@ -3864,12 +3916,8 @@ static int contaASeguir(CatItem *lista, int n, int max, int comOutraFonte) {
   if (!ajustes_cw_proximo()) { descCwoDefinir(cwo_conta_definir, NULL, 0); return n; }
   nSem = contalib_sementes_a_seguir(sem, PROX_MAX_BUSCAS,
                                     ajustes_cw_do_episodio_mais_alto());
-  if (nSem < 0) {
-    printf("[desc] continuar assistindo: a seguir da conta: vistos da conta nao puxados "
-           "ou velhos; nenhuma semente\n");
-    descCwoDefinir(cwo_conta_definir, NULL, 0);
-    return n;
-  }
+  if (nSem < 0) nSem = 0;
+  acrescentarSementesLocais(sem, &nSem, PROX_MAX_BUSCAS);
   if (nSem < 1) { descCwoDefinir(cwo_conta_definir, NULL, 0); return n; }
   lote = (CatItem *)malloc(sizeof(CatItem) * PROX_MAX_BUSCAS);
   if (!lote) { descCwoDefinir(cwo_conta_definir, NULL, 0); return n; }

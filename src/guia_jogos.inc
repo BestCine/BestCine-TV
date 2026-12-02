@@ -1,7 +1,7 @@
 // Jogos de hoje no BestCine TV (cliente direto FutebolnaTV + fallback ESPN).
 // Incluido por src/guia.c antes de src/guia_bestcine.inc.
 
-#define BC_JOGOS_MAX        120
+#define BC_JOGOS_MAX        180
 #define BC_JOGO_CANAIS_MAX    8
 #define BC_JOGOS_TTL_S      300
 
@@ -12,9 +12,31 @@ enum {
 };
 
 enum {
-  BC_JOGOS_FONTE_FNT  = 0,
-  BC_JOGOS_FONTE_ESPN = 1
+  BC_JOGOS_FONTE_FNT     = 0,
+  BC_JOGOS_FONTE_ESPN    = 1,
+  BC_JOGOS_FONTE_HIBRIDO = 2
 };
+
+enum {
+  BC_ESPORTE_FUTEBOL = 0,
+  BC_ESPORTE_BASQUETE = 1,
+  BC_ESPORTE_TENIS = 2,
+  BC_ESPORTE_NFL = 3,
+  BC_ESPORTE_AUTOMOBILISMO = 4,
+  BC_ESPORTE_LUTAS = 5,
+  BC_ESPORTE_N = 6
+};
+
+static const char *bcEsporteNome(int esp) {
+  switch (esp) {
+    case BC_ESPORTE_BASQUETE:      return "Basquete";
+    case BC_ESPORTE_TENIS:         return "T\xc3\xaanis";
+    case BC_ESPORTE_NFL:           return "Futebol Am.";
+    case BC_ESPORTE_AUTOMOBILISMO: return "F\xc3\xb3rmula 1";
+    case BC_ESPORTE_LUTAS:         return "UFC / MMA";
+    default:                       return "Futebol";
+  }
+}
 
 typedef struct {
   char liga[80];
@@ -28,6 +50,7 @@ typedef struct {
   char hora[16];
   char status[24];
   int  estado;
+  int  esporte;
   long long inicioMs;
   int  nCanais;
   char canais[BC_JOGO_CANAIS_MAX][64];
@@ -374,8 +397,197 @@ static int bcJogoParseFnt(const char *html, BcJogo *out, int maxN) {
   return n;
 }
 
-static int bcJogoParseEspn(const char *json, const char *ligaRotulo, BcJogo *out, int maxN, int atualN) {
-  const char *events, *ev, *lg, *lFim;
+static int bcJogoEhHojeOuVivoBrt(long long ms, int estado, time_t agora) {
+  long long sec;
+  long long dEv, dAg;
+  if (estado == BC_JOGO_VIVO) return 1;
+  if (ms <= 0) return 0;
+  sec = ms / 1000LL;
+  dEv = (sec - 3LL * 3600LL) / 86400LL;
+  if ((sec - 3LL * 3600LL) < 0 && (sec - 3LL * 3600LL) % 86400LL) dEv--;
+  dAg = ((long long)agora - 3LL * 3600LL) / 86400LL;
+  if (((long long)agora - 3LL * 3600LL) < 0 && ((long long)agora - 3LL * 3600LL) % 86400LL) dAg--;
+  return dEv == dAg;
+}
+
+static void bcJogoAddCanalUnico(BcJogo *j, const char *nome) {
+  if (!j || !nome || !nome[0] || j->nCanais >= BC_JOGO_CANAIS_MAX) return;
+  for (int k = 0; k < j->nCanais; k++) {
+    if (!strcmp(j->canais[k], nome)) return;
+  }
+  snprintf(j->canais[j->nCanais], sizeof j->canais[j->nCanais], "%s", nome);
+  j->nCanais++;
+}
+
+static void bcJogoAdicionarCanaisBrEsporte(BcJogo *j, int esporte) {
+  if (esporte == BC_ESPORTE_BASQUETE) {
+    bcJogoAddCanalUnico(j, "ESPN");
+    bcJogoAddCanalUnico(j, "ESPN 2");
+    bcJogoAddCanalUnico(j, "BandSports");
+  } else if (esporte == BC_ESPORTE_LUTAS) {
+    bcJogoAddCanalUnico(j, "UFC Fight Pass");
+    bcJogoAddCanalUnico(j, "Combate");
+    bcJogoAddCanalUnico(j, "Band");
+  } else if (esporte == BC_ESPORTE_AUTOMOBILISMO) {
+    bcJogoAddCanalUnico(j, "Band");
+    bcJogoAddCanalUnico(j, "BandSports");
+  } else if (esporte == BC_ESPORTE_NFL) {
+    bcJogoAddCanalUnico(j, "ESPN");
+    bcJogoAddCanalUnico(j, "ESPN 2");
+    bcJogoAddCanalUnico(j, "RedeTV");
+    bcJogoAddCanalUnico(j, "Caz\xc3\xa9TV");
+  } else if (esporte == BC_ESPORTE_TENIS) {
+    bcJogoAddCanalUnico(j, "ESPN");
+    bcJogoAddCanalUnico(j, "ESPN 2");
+    bcJogoAddCanalUnico(j, "ESPN 3");
+  }
+}
+
+static void bcJogoSessaoF1(const char *abbr, char *dst, size_t cap) {
+  if (!cap) return;
+  dst[0] = 0;
+  if (!abbr || !abbr[0]) return;
+  if (!strcmp(abbr, "FP1")) snprintf(dst, cap, "Treino Livre 1");
+  else if (!strcmp(abbr, "FP2")) snprintf(dst, cap, "Treino Livre 2");
+  else if (!strcmp(abbr, "FP3")) snprintf(dst, cap, "Treino Livre 3");
+  else if (!strcmp(abbr, "Qual") || !strcmp(abbr, "Quali") || !strcmp(abbr, "Q"))
+    snprintf(dst, cap, "Classifica\xc3\xa7\xc3\xa3o");
+  else if (!strcmp(abbr, "SR") || !strcmp(abbr, "Sprint")) snprintf(dst, cap, "Sprint");
+  else if (!strcmp(abbr, "Race")) snprintf(dst, cap, "Corrida");
+  else snprintf(dst, cap, "%s", abbr);
+}
+
+static int bcJogoParseEspnComp(const char *ev, const char *evFim, const char *comp, const char *compFim,
+                               const char *ligaRotulo, const char *ligaLogo,
+                               int esporte, int apenasHoje, time_t agora, BcJogo *out) {
+  const char *st, *typeObj, *comps, *cIt, *lFim;
+  char stBuf[16], detail[24], dateStr[40], evNome[64], sesBuf[24];
+  BcJogo j;
+  long long ms;
+  int idxComp = 0;
+  if (!comp || !compFim || !out) return 0;
+  memset(&j, 0, sizeof j);
+  j.esporte = esporte;
+  snprintf(j.ligaLogo, sizeof j.ligaLogo, "%s", ligaLogo ? ligaLogo : "");
+
+  st = strstr(comp, "\"status\"");
+  if (!st || st >= compFim) st = strstr(ev, "\"status\"");
+  typeObj = (st && st < evFim) ? strstr(st, "\"type\"") : NULL;
+  stBuf[0] = detail[0] = dateStr[0] = evNome[0] = sesBuf[0] = 0;
+  if (typeObj && typeObj < evFim) {
+    const char *tf = js_fim(typeObj);
+    js_texto(typeObj, tf, "state", stBuf, sizeof stBuf);
+    if (!js_texto(typeObj, tf, "shortDetail", detail, sizeof detail))
+      js_texto(typeObj, tf, "detail", detail, sizeof detail);
+  }
+  if (!strcmp(stBuf, "in")) j.estado = BC_JOGO_VIVO;
+  else if (!strcmp(stBuf, "post")) j.estado = BC_JOGO_FIM;
+  else j.estado = BC_JOGO_BREVE;
+  snprintf(j.status, sizeof j.status, "%s", detail);
+
+  if (!js_texto(comp, compFim, "date", dateStr, sizeof dateStr))
+    js_texto(ev, evFim, "date", dateStr, sizeof dateStr);
+  ms = dateStr[0] ? js_ms_iso(dateStr) : 0;
+  if (apenasHoje && !bcJogoEhHojeOuVivoBrt(ms, j.estado, agora)) return 0;
+
+  j.inicioMs = ms;
+  if (ms > 0) bcJogoFormatarHoraBrt(ms / 1000LL, j.hora, sizeof j.hora);
+
+  if (esporte == BC_ESPORTE_AUTOMOBILISMO) {
+    const char *ct = strstr(comp, "\"type\"");
+    if (ct && ct < compFim) {
+      char abbr[16] = "";
+      js_texto(ct, js_fim(ct), "abbreviation", abbr, sizeof abbr);
+      bcJogoSessaoF1(abbr, sesBuf, sizeof sesBuf);
+    }
+  }
+  if (sesBuf[0]) snprintf(j.liga, sizeof j.liga, "%s - %s", ligaRotulo, sesBuf);
+  else snprintf(j.liga, sizeof j.liga, "%s", ligaRotulo);
+
+  if (!js_texto(ev, evFim, "shortName", evNome, sizeof evNome))
+    js_texto(ev, evFim, "name", evNome, sizeof evNome);
+
+  comps = js_array(comp, compFim, "competitors");
+  if (esporte == BC_ESPORTE_AUTOMOBILISMO) {
+    char lider[64] = "", liderLogo[256] = "";
+    if (comps) {
+      const char *cFim = js_fim(comps);
+      const char *at = strstr(comps, "\"athlete\"");
+      if (at && at < cFim) {
+        const char *af = js_fim(at);
+        if (!js_texto(at, af, "displayName", lider, sizeof lider))
+          js_texto(at, af, "shortName", lider, sizeof lider);
+        const char *fl = strstr(at, "\"flag\"");
+        if (fl && fl < af) js_texto(fl, js_fim(fl), "href", liderLogo, sizeof liderLogo);
+      }
+    }
+    snprintf(j.casa, sizeof j.casa, "%s", evNome[0] ? evNome : ligaRotulo);
+    snprintf(j.casaLogo, sizeof j.casaLogo, "%s", liderLogo[0] ? liderLogo : (ligaLogo ? ligaLogo : ""));
+    if (j.estado != BC_JOGO_BREVE && lider[0]) {
+      snprintf(j.fora, sizeof j.fora, "L\xc3\xadder: %s", lider);
+    }
+  } else {
+    for (cIt = comps; cIt; cIt = js_prox(js_fim(cIt)), idxComp++) {
+      const char *cFim = js_fim(cIt);
+      char side[16], nome[64], logo[256], score[16];
+      const char *tm, *at;
+      side[0] = nome[0] = logo[0] = score[0] = 0;
+      js_texto(cIt, cFim, "homeAway", side, sizeof side);
+      tm = strstr(cIt, "\"team\"");
+      if (tm && tm < cFim) {
+        const char *tf = js_fim(tm);
+        if (!js_texto(tm, tf, "shortDisplayName", nome, sizeof nome))
+          if (!js_texto(tm, tf, "displayName", nome, sizeof nome))
+            js_texto(tm, tf, "name", nome, sizeof nome);
+        js_texto(tm, tf, "logo", logo, sizeof logo);
+      } else {
+        at = strstr(cIt, "\"athlete\"");
+        if (at && at < cFim) {
+          const char *af = js_fim(at);
+          if (!js_texto(at, af, "displayName", nome, sizeof nome))
+            js_texto(at, af, "shortName", nome, sizeof nome);
+          const char *fl = strstr(at, "\"flag\"");
+          if (fl && fl < af) js_texto(fl, js_fim(fl), "href", logo, sizeof logo);
+        }
+      }
+      if (j.estado != BC_JOGO_BREVE) js_texto(cIt, cFim, "score", score, sizeof score);
+      if ((!strcmp(side, "home") || (!side[0] && idxComp == 0)) && nome[0]) {
+        snprintf(j.casa, sizeof j.casa, "%s", nome);
+        snprintf(j.casaLogo, sizeof j.casaLogo, "%s", logo);
+        snprintf(j.casaPlacar, sizeof j.casaPlacar, "%s", score);
+      } else if ((!strcmp(side, "away") || (!side[0] && idxComp == 1)) && nome[0]) {
+        snprintf(j.fora, sizeof j.fora, "%s", nome);
+        snprintf(j.foraLogo, sizeof j.foraLogo, "%s", logo);
+        snprintf(j.foraPlacar, sizeof j.foraPlacar, "%s", score);
+      }
+    }
+  }
+
+  if (esporte != BC_ESPORTE_FUTEBOL) {
+    bcJogoAdicionarCanaisBrEsporte(&j, esporte);
+  }
+  lFim = js_array(comp, compFim, "broadcasts");
+  for (const char *b = lFim; b && j.nCanais < BC_JOGO_CANAIS_MAX; b = js_prox(js_fim(b))) {
+    const char *bf = js_fim(b);
+    const char *names = js_array(b, bf, "names");
+    for (const char *ne = names; ne && j.nCanais < BC_JOGO_CANAIS_MAX; ne = js_prox(js_fim(ne))) {
+      char bn[64];
+      if (js_cadeia(ne, bn, sizeof bn) && bn[0]) {
+        if (esporte == BC_ESPORTE_FUTEBOL || !strncmp(bn, "ESPN", 4) || !strncmp(bn, "Band", 4) ||
+            strstr(bn, "UFC") || strstr(bn, "Combate") || strstr(bn, "Caz")) {
+          bcJogoAddCanalUnico(&j, bn);
+        }
+      }
+    }
+  }
+  if (!j.casa[0] && !j.fora[0]) return 0;
+  *out = j;
+  return 1;
+}
+
+static int bcJogoParseEspn(const char *json, const char *ligaRotulo, int esporte, int apenasHoje,
+                           time_t agora, BcJogo *out, int maxN, int atualN) {
+  const char *events, *ev, *lg;
   char ligaLogo[256];
   int n = atualN;
   if (!json || !out || n >= maxN) return n;
@@ -388,77 +600,41 @@ static int bcJogoParseEspn(const char *json, const char *ligaRotulo, BcJogo *out
   events = js_array(json, NULL, "events");
   for (ev = events; ev && n < maxN; ev = js_prox(js_fim(ev))) {
     const char *evFim = js_fim(ev);
-    const char *comp = js_array(ev, evFim, "competitions");
-    const char *compFim, *st, *typeObj, *comps, *cIt;
-    char stBuf[16], detail[24], dateStr[40];
-    BcJogo j;
-    long long ms;
-    if (!comp) continue;
-    compFim = js_fim(comp);
-    memset(&j, 0, sizeof j);
-    snprintf(j.liga, sizeof j.liga, "%s", ligaRotulo);
-    snprintf(j.ligaLogo, sizeof j.ligaLogo, "%s", ligaLogo);
-
-    st = strstr(ev, "\"status\"");
-    typeObj = (st && st < evFim) ? strstr(st, "\"type\"") : NULL;
-    stBuf[0] = detail[0] = dateStr[0] = 0;
-    if (typeObj && typeObj < evFim) {
-      const char *tf = js_fim(typeObj);
-      js_texto(typeObj, tf, "state", stBuf, sizeof stBuf);
-      if (!js_texto(typeObj, tf, "shortDetail", detail, sizeof detail))
-        js_texto(typeObj, tf, "detail", detail, sizeof detail);
-    }
-    if (!strcmp(stBuf, "in")) j.estado = BC_JOGO_VIVO;
-    else if (!strcmp(stBuf, "post")) j.estado = BC_JOGO_FIM;
-    else j.estado = BC_JOGO_BREVE;
-    snprintf(j.status, sizeof j.status, "%s", detail);
-
-    js_texto(ev, evFim, "date", dateStr, sizeof dateStr);
-    ms = dateStr[0] ? js_ms_iso(dateStr) : 0;
-    j.inicioMs = ms;
-    if (ms > 0) bcJogoFormatarHoraBrt(ms / 1000LL, j.hora, sizeof j.hora);
-
-    comps = js_array(comp, compFim, "competitors");
-    for (cIt = comps; cIt; cIt = js_prox(js_fim(cIt))) {
-      const char *cFim = js_fim(cIt);
-      char side[16], nome[64], logo[256], score[16];
-      const char *tm;
-      side[0] = nome[0] = logo[0] = score[0] = 0;
-      js_texto(cIt, cFim, "homeAway", side, sizeof side);
-      tm = strstr(cIt, "\"team\"");
-      if (tm && tm < cFim) {
-        const char *tf = js_fim(tm);
-        if (!js_texto(tm, tf, "shortDisplayName", nome, sizeof nome))
-          if (!js_texto(tm, tf, "displayName", nome, sizeof nome))
-            js_texto(tm, tf, "name", nome, sizeof nome);
-        js_texto(tm, tf, "logo", logo, sizeof logo);
+    const char *comps = js_array(ev, evFim, "competitions");
+    if (comps) {
+      int multi = (esporte == BC_ESPORTE_LUTAS || esporte == BC_ESPORTE_AUTOMOBILISMO);
+      for (const char *c = comps; c && n < maxN; c = js_prox(js_fim(c))) {
+        BcJogo item;
+        if (bcJogoParseEspnComp(ev, evFim, c, js_fim(c), ligaRotulo, ligaLogo, esporte, apenasHoje, agora, &item)) {
+          out[n++] = item;
+        }
+        if (!multi) break;
       }
-      if (j.estado != BC_JOGO_BREVE) js_texto(cIt, cFim, "score", score, sizeof score);
-      if (!strcmp(side, "home") && nome[0]) {
-        snprintf(j.casa, sizeof j.casa, "%s", nome);
-        snprintf(j.casaLogo, sizeof j.casaLogo, "%s", logo);
-        snprintf(j.casaPlacar, sizeof j.casaPlacar, "%s", score);
-      } else if (!strcmp(side, "away") && nome[0]) {
-        snprintf(j.fora, sizeof j.fora, "%s", nome);
-        snprintf(j.foraLogo, sizeof j.foraLogo, "%s", logo);
-        snprintf(j.foraPlacar, sizeof j.foraPlacar, "%s", score);
-      }
-    }
-    lFim = js_array(comp, compFim, "broadcasts");
-    for (const char *b = lFim; b && j.nCanais < BC_JOGO_CANAIS_MAX; b = js_prox(js_fim(b))) {
-      const char *bf = js_fim(b);
-      const char *names = js_array(b, bf, "names");
-      for (const char *ne = names; ne && j.nCanais < BC_JOGO_CANAIS_MAX; ne = js_prox(js_fim(ne))) {
-        char bn[64];
-        if (js_cadeia(ne, bn, sizeof bn) && bn[0]) {
-          snprintf(j.canais[j.nCanais], sizeof j.canais[j.nCanais], "%s", bn);
-          j.nCanais++;
+    } else {
+      const char *grps = js_array(ev, evFim, "groupings");
+      for (const char *g = grps; g && n < maxN; g = js_prox(js_fim(g))) {
+        const char *gFim = js_fim(g);
+        const char *gComps = js_array(g, gFim, "competitions");
+        for (const char *c = gComps; c && n < maxN; c = js_prox(js_fim(c))) {
+          BcJogo item;
+          if (bcJogoParseEspnComp(ev, evFim, c, js_fim(c), ligaRotulo, ligaLogo, esporte, apenasHoje, agora, &item)) {
+            out[n++] = item;
+          }
         }
       }
     }
-    if (j.casa[0] || j.fora[0]) out[n++] = j;
   }
   return n;
+}
+
+static int bcJogoCmp(const void *pa, const void *pb) {
+  const BcJogo *a = (const BcJogo *)pa;
+  const BcJogo *b = (const BcJogo *)pb;
+  int oa = a->estado == BC_JOGO_VIVO ? 0 : (a->estado == BC_JOGO_BREVE ? 1 : 2);
+  int ob = b->estado == BC_JOGO_VIVO ? 0 : (b->estado == BC_JOGO_BREVE ? 1 : 2);
+  if (oa != ob) return oa - ob;
+  if (a->inicioMs != b->inicioMs) return a->inicioMs < b->inicioMs ? -1 : 1;
+  return strcmp(a->casa, b->casa);
 }
 
 static void *bcJogosFio(void *arg) {
@@ -471,6 +647,15 @@ static void *bcJogosFio(void *arg) {
     { "https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard", "LaLiga" },
     { "https://site.api.espn.com/apis/site/v2/sports/soccer/ita.1/scoreboard", "Serie A" }
   };
+  static const struct { const char *url, *nome; int esporte; } MULTIESPORTES[] = {
+    { "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard", "NBA", BC_ESPORTE_BASQUETE },
+    { "https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard", "WNBA", BC_ESPORTE_BASQUETE },
+    { "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard", "UFC", BC_ESPORTE_LUTAS },
+    { "https://site.api.espn.com/apis/site/v2/sports/racing/f1/scoreboard", "F\xc3\xb3rmula 1", BC_ESPORTE_AUTOMOBILISMO },
+    { "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard", "NFL", BC_ESPORTE_NFL },
+    { "https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard", "ATP T\xc3\xaanis", BC_ESPORTE_TENIS },
+    { "https://site.api.espn.com/apis/site/v2/sports/tennis/wta/scoreboard", "WTA T\xc3\xaanis", BC_ESPORTE_TENIS }
+  };
   static const char *const FNT_CAB[] = {
     "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language: pt-BR,pt;q=0.9,en;q=0.8",
@@ -478,27 +663,42 @@ static void *bcJogosFio(void *arg) {
     NULL
   };
   BcJogo *tmp = (BcJogo *)calloc(BC_JOGOS_MAX, sizeof(BcJogo));
-  int n = 0, fonte = BC_JOGOS_FONTE_FNT, ok = 0;
+  int n = 0, nFut = 0, nEsp = 0, fonte = BC_JOGOS_FONTE_FNT, ok = 0;
   char *html = NULL;
+  time_t agora = time(NULL);
   (void)arg;
   if (tmp) {
     html = rede_baixar_com("https://www.futebolnatv.com.br/", 15, FNT_CAB);
     if (html) {
       n = bcJogoParseFnt(html, tmp, BC_JOGOS_MAX);
       free(html);
-      if (n > 0) ok = 1;
+      nFut = n;
     }
-    if (!ok) {
+    if (nFut <= 0) {
       fonte = BC_JOGOS_FONTE_ESPN;
       n = 0;
       for (size_t i = 0; i < sizeof LIGAS / sizeof LIGAS[0] && n < BC_JOGOS_MAX; i++) {
         char *body = rede_baixar_com(LIGAS[i].url, 12, NULL);
         if (body) {
-          n = bcJogoParseEspn(body, LIGAS[i].nome, tmp, BC_JOGOS_MAX, n);
+          n = bcJogoParseEspn(body, LIGAS[i].nome, BC_ESPORTE_FUTEBOL, 0, agora, tmp, BC_JOGOS_MAX, n);
           free(body);
         }
       }
-      if (n > 0) ok = 1;
+      nFut = n;
+    }
+    for (size_t i = 0; i < sizeof MULTIESPORTES / sizeof MULTIESPORTES[0] && n < BC_JOGOS_MAX; i++) {
+      char *body = rede_baixar_com(MULTIESPORTES[i].url, 10, NULL);
+      if (body) {
+        int antes = n;
+        n = bcJogoParseEspn(body, MULTIESPORTES[i].nome, MULTIESPORTES[i].esporte, 1, agora, tmp, BC_JOGOS_MAX, n);
+        if (n > antes) nEsp += (n - antes);
+        free(body);
+      }
+    }
+    if (n > 0) {
+      ok = 1;
+      qsort(tmp, (size_t)n, sizeof(BcJogo), bcJogoCmp);
+      if (fonte == BC_JOGOS_FONTE_FNT && nEsp > 0) fonte = BC_JOGOS_FONTE_HIBRIDO;
     }
   }
 

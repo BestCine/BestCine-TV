@@ -1,20 +1,21 @@
-## 📺 BestCine TV v1.1.18 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.19 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.18)
-- **Motor P2P nativo também em LG webOS e Samsung Tizen 6+:**
-  - O suporte a reprodução P2P nativa agora vem embutido e ativado por padrão também nas versões para **LG webOS** e **Samsung Tizen 6.0, 6.5–7.0 e 8.0–9.0**, além do **Android TV / Fire TV / Mi Box** *(Tizen 4.0–5.5 e versão WebAssembly permanecem sem P2P nativo por limitação do sistema da TV)*.
-- **Nova aba "Jogos de hoje" na Guia de TV ao Vivo:**
-  - Consulte os jogos do dia na barra lateral de TV ao Vivo, com horários, campeonatos e lista expansível de canais onde assistir.
-- **Addons externos e Torrentio oficial:**
-  - Mantida a política de bloqueio para addons externos com suporte a streams e canais externos fora da guia oficial, com exceção exclusiva para o addon oficial **Torrentio** em filmes e séries;
-  - Ajustada a exibição inicial de fontes na tela de streams para mostrar mais opções por padrão e utilizar o texto de exibição do addon.
-- **Sincronização com a Conta Nuvio:**
-  - Melhorias na leitura de credenciais e sincronização de preferências da Conta Nuvio (Trakt, TMDB, MDBList, configurações da Tela Inicial e do perfil).
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.19)
+- **Aba "Jogos de hoje" com múltiplos esportes por categoria:**
+  - Agenda esportiva do dia na Guia de TV ao Vivo ampliada com barra de filtros sempre visível e contagem por modalidade: **Todos**, **⚽ Futebol**, **🏀 Basquete**, **🎾 Tênis**, **🏈 Futebol Am.**, **🏎️ Fórmula 1** e **🥊 UFC / MMA**;
+  - Navegação completa pelo controle remoto (D-pad) e ponteiro, limite ampliado para até `180` eventos diários e ordenação inteligente por status (*Ao vivo* → *Próximos* → *Encerrados*).
+- **Continuar assistindo: próximo episódio futuro e contagem regressiva em dias:**
+  - Ao concluir um episódio de uma série em andamento, *Continuar assistindo* passa a exibir automaticamente o próximo episódio mesmo antes de ele estrear (respeitando o ajuste **"Mostrar não exibidos"**), funcionando tanto com **Trakt / Simkl / Conta Nuvio** quanto com o histórico local do **BestCine**;
+  - Os selos e o destaque agora mostram **`Estreia hoje`**, **`Estreia amanhã`** e **`Estreia em X dias`** *(para estreias em até 7 dias)*, além da data de lançamento acima desse prazo.
+- **Encerramento completo da reprodução ao voltar para a grade de canais:**
+  - Quando a interface de TV está em paisagem sem janela de preview ativa, voltar do player para a grade encerra completamente o áudio e o vídeo em vez de manter a reprodução em segundo plano.
+- **Card de atualização mais limpo:**
+  - Limpeza automática de links Markdown e marcações de citação ao exibir as novidades de versão diretamente na TV.
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões de **Trakt**, **Simkl** e **Conta Nuvio** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 

@@ -113,6 +113,17 @@ unsigned cwo_revisao(void);
 int cwo_data_curta(long long estreiaMs, long long agoraMs, int idioma, int maiusc,
                    char *dst, size_t cap);
 
+// Dias inteiros ate `estreiaMs` pelo calendario UTC (>= 0), ou -1 quando
+// a estreia ja passou (dia anterior a hoje) ou sem data.
+int cwo_dias_ate(long long estreiaMs, long long agoraMs);
+
+// Formata quando estreia usando o rotulo relativo ("hoje", "amanha",
+// "em N dias" ate 7 dias) e cwo_data_curta acima disso. Os textos traduzidos
+// vem do chamador (i18n) para manter cwordem.c livre de idioma.c.
+int cwo_quando_estreia(long long estreiaMs, long long agoraMs, int idioma, int maiusc,
+                       const char *hoje, const char *amanha, const char *emDiasFmt,
+                       char *dst, size_t cap);
+
 // --- "A seguir" DA CONTA NUVIO (issue #199) ----------------------------------
 // Sem Trakt e sem Simkl, o "a seguir" sai dos vistos da conta (watched_items),
 // como no web com a fonte Nuvio Sync (getContinueWatchingNextUpSeedOptions,

@@ -158,9 +158,12 @@ int main(void) {
     assert(s.temporada == 1 && s.episodio == 2 && !strcmp(s.nome, "b"));
     // O limiar e o do ajuste: 92% ainda nao acabou com 95.
     assert(!prox_seguinte(&c, v, 3, 95, AGORA, &s));
-    // O seguinte ainda nao foi ao ar: nada muda.
+    // O seguinte ainda nao foi ao ar: prox_seguinte recusa, prox_seguinte_ext com incluirFuturos oferece.
     c = serie(1, 2, 100);
     assert(!prox_seguinte(&c, v, 3, 90, AGORA, &s));
+    long long estMs = 0;
+    assert(prox_seguinte_ext(&c, v, 3, 90, AGORA, 1, &s, &estMs));
+    assert(s.temporada == 1 && s.episodio == 3 && !strcmp(s.nome, "c") && estMs > AGORA);
     // Sem data legivel: a lista do addon diz que existe, entao oferece.
     c = serie(1, 1, 100);
     assert(prox_seguinte(&c, w, 2, 90, AGORA, &s) && s.episodio == 2);

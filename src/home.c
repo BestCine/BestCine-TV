@@ -4591,8 +4591,10 @@ static float desenhaCopiaHero(const CatItem *ci, int principal, float x,
     // (continuar.c), para os dois nao discordarem.
     char quando[32];
     if (cwo_e_futuro(ci->imdb) &&
-        cwo_data_curta(cwo_estreia(ci->imdb), (long long)time(NULL) * 1000LL,
-                       ajustes_idioma(), 1, quando, sizeof quando))
+        cwo_quando_estreia(cwo_estreia(ci->imdb), (long long)time(NULL) * 1000LL,
+                           ajustes_idioma(), 1,
+                           i18n("hoje"), i18n("amanhã"), i18n("em %d dias"),
+                           quando, sizeof quando))
       snprintf(destaque, sizeof destaque, i18n("ESTREIA %s"), quando);
     else snprintf(destaque, sizeof destaque, "%s", i18n("A SEGUIR"));
   }

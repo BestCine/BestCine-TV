@@ -51,10 +51,12 @@ static void pedirEpisodios(int idx, const char *imdb) {
 void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
   CatItem copia;
   ProxSugestao prox;
-  int idx;
+  int idx, virouProx = 0, proxFuturo = 0;
+  long long agoraMs = (long long)time(NULL) * 1000LL;
+  long long proxEstreiaMs = PROX_SEM_DATA;
   if (!ci) return;
   // Episodio ja terminado (ajuste Percentual assistido): o card passa a
-  // anunciar o PROXIMO (prox_seguinte, proximo.h). A decisao mora aqui, e nao
+  // anunciar o PROXIMO (prox_seguinte_ext, proximo.h). A decisao mora aqui, e nao
   // na home, porque so muda o que este card ESCREVE — nenhuma fileira nova,
   // nenhum poster a mais para decodificar.
   //
@@ -64,9 +66,10 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
   if (idx >= 0 && !strcmp(ci->tipo, "series") && ci->temporada > 0 &&
       ci->episodio > 0 && ci->progresso >= ajustes_cw_concluido()) {
     if (cat_n_episodios(idx) <= 0) pedirEpisodios(idx, ci->imdb);
-    else if (prox_seguinte(ci, cat_episodio(idx, 0), cat_n_episodios(idx),
-                           ajustes_cw_concluido(),
-                           (long long)time(NULL) * 1000LL, &prox)) {
+    else if (prox_seguinte_ext(ci, cat_episodio(idx, 0), cat_n_episodios(idx),
+                               ajustes_cw_concluido(), agoraMs,
+                               ajustes_cw_mostrar_nao_exibidos(),
+                               &prox, &proxEstreiaMs)) {
       copia = *ci;
       copia.temporada = prox.temporada;
       copia.episodio  = prox.episodio;
@@ -76,6 +79,9 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
       copia.restanteMin = 0;
       copia.progresso = 0;
       ci = &copia;
+      virouProx = 1;
+      if (proxEstreiaMs != PROX_SEM_DATA && proxEstreiaMs > agoraMs)
+        proxFuturo = 1;
     }
   }
 
@@ -92,7 +98,7 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
   gfx_veu_base(r, raio, NV_CW_VEU_F, NV_CW_VEU_A);
 
   // Um retangulo compacto, nao uma pilula. Nunca inventar status de estreia.
-  if (ci->restanteMin > 0 || (ci->progresso == 0 && (trakt_e_a_seguir(ci->imdb) || simkl_e_a_seguir(ci->imdb) || cwo_conta_a_seguir(ci->imdb)))) {
+  if (ci->restanteMin > 0 || (ci->progresso == 0 && (virouProx || trakt_e_a_seguir(ci->imdb) || simkl_e_a_seguir(ci->imdb) || cwo_conta_a_seguir(ci->imdb)))) {
     char selo[48];
     int h = ci->restanteMin / 60, m = ci->restanteMin % 60;
     // "A SEGUIR" e nao "53min Restantes": o item de progresso 0 e o proximo
@@ -103,11 +109,15 @@ void continuar_desenhar(const CatItem *ci, GfxRect r, float raio) {
     // futuro e a decisao unica da montagem (cwo_e_futuro), a mesma que o poe
     // em "Proximos episodios".
     char quando[32];
-    if (ci->progresso == 0 && cwo_e_futuro(ci->imdb) &&
-        cwo_data_curta(cwo_estreia(ci->imdb), (long long)time(NULL) * 1000LL,
-                       ajustes_idioma(), 0, quando, sizeof quando))
+    long long estreiaSelMs = proxFuturo ? proxEstreiaMs
+                           : cwo_e_futuro(ci->imdb) ? cwo_estreia(ci->imdb)
+                           : CWO_SEM_DATA;
+    if (ci->progresso == 0 && estreiaSelMs != CWO_SEM_DATA &&
+        cwo_quando_estreia(estreiaSelMs, agoraMs, ajustes_idioma(), 0,
+                           i18n("hoje"), i18n("amanhã"), i18n("em %d dias"),
+                           quando, sizeof quando))
       snprintf(selo, sizeof selo, i18n("Estreia %s"), quando);
-    else if (ci->progresso == 0 && (trakt_e_a_seguir(ci->imdb) || simkl_e_a_seguir(ci->imdb) || cwo_conta_a_seguir(ci->imdb)))
+    else if (ci->progresso == 0 && (virouProx || trakt_e_a_seguir(ci->imdb) || simkl_e_a_seguir(ci->imdb) || cwo_conta_a_seguir(ci->imdb)))
       snprintf(selo, sizeof selo, "%s", i18n("A seguir"));
     else if (h && m) snprintf(selo, sizeof selo, i18n("%dh %dmin Restantes"), h, m);
     else if (h) snprintf(selo, sizeof selo, i18n("%dh Restantes"), h);

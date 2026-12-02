@@ -526,9 +526,27 @@ static void limparNotas(const char *md, char *dst, size_t tam) {
     } else {
       char lim[1024];
       const char *s = linha;
-      if (*s == '-' || *s == '*') { s++; while (*s == ' ') s++; j = (size_t)snprintf(lim, sizeof lim, "\xe2\x80\xa2 "); }
+      while (*s == ' ') s++;
+      if (*s == '>') { s++; while (*s == ' ') s++; }
+      if ((*s == '-' || *s == '*') && s[1] == ' ') {
+        s += 2;
+        while (*s == ' ') s++;
+        j = (size_t)snprintf(lim, sizeof lim, "\xe2\x80\xa2 ");
+      }
       for (i = 0; s[i] && j + 4 < sizeof lim; i++) {
         if (s[i] == '*' || s[i] == '`') continue;
+        if (s[i] == '[') {
+          const char *mid = strstr(s + i + 1, "](");
+          const char *end = mid ? strchr(mid + 2, ')') : NULL;
+          if (mid && end && mid > s + i + 1) {
+            for (const char *t = s + i + 1; t < mid && j + 4 < sizeof lim; t++) {
+              if (*t == '*' || *t == '`') continue;
+              lim[j++] = *t;
+            }
+            i = (size_t)(end - s);
+            continue;
+          }
+        }
         lim[j++] = s[i];
       }
       lim[j] = 0;

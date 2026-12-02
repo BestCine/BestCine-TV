@@ -1052,7 +1052,11 @@ static void trocarTela(Tela nova) {
   // texto de duas navegacoes atras seria lixo, nao memoria util.
   switch (tela) {
     case TELA_EXPLORAR:   explorar_iniciar();   break;
-    case TELA_GUIA:       guia_abrir();         break;
+    case TELA_GUIA:
+      if (!guia_usa_preview() && player_mini_ativo() && player_id_canal()[0])
+        player_fechar_mini();
+      guia_abrir();
+      break;
     case TELA_BUSCA:      busca_iniciar();      break;
     case TELA_BIBLIOTECA: biblioteca_iniciar(); break;
     case TELA_AGENDA:     agendaui_iniciar();   break;
@@ -3595,6 +3599,18 @@ static void guiaComCanalNoAr(void) {
   char id[80];
   float x, y, w, h;
   snprintf(id, sizeof id, "%s", player_id_canal());
+  if (!guia_usa_preview()) {
+    if (player_mini_ativo()) player_fechar_mini();
+    else player_encerrar();
+    if (tela != TELA_GUIA || !guia_aberta()) {
+      if (tela == TELA_GUIA) guia_abrir();
+      else trocarTela(TELA_GUIA);
+    }
+    if (id[0]) guia_focar_id(id);
+    printf("[guia] canal encerrado ao voltar para a grade\n");
+    fflush(stdout);
+    return;
+  }
   guia_preview_rect(&x, &y, &w, &h);
   // Moving the current stream opens no connection, even on limited accounts.
   if (player_mini_ativo()) player_mini_no_guia(x, y, w, h);
@@ -6751,9 +6767,11 @@ void app_atualizar(float dt, Uint32 agora) {
   // player_minimizavel exclui a conta Xtream limitada, mas AQUI o fluxo ja
   // esta no ar: encolher para o preview nao abre conexao nenhuma, e BACK tem
   // de se comportar como o botao GUIA (mesmo pipeline, sem recarregar).
-  if (player_quer_sair() && player_eh_canal() && player_com_video() &&
-      tela == TELA_GUIA && guia_aberta())
-    guiaComCanalNoAr();
+  if (player_quer_sair() && player_eh_canal() &&
+      tela == TELA_GUIA && guia_aberta()) {
+    if (guia_usa_preview() && player_com_video()) guiaComCanalNoAr();
+    else player_encerrar();
+  }
   if (player_quer_sair() && !player_minimizavel() && ajustes_saida_player_home())
     player_preparar_retencao();
   if (player_quer_sair() && !player_aberto()) {

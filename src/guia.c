@@ -3142,6 +3142,10 @@ int guia_pediu_preview(CatItem *it) {
 int guia_pediu_parar_preview(void) { int v = pedPararPreview; pedPararPreview = 0; return v; }
 int guia_pediu_restaurar(void)     { int v = pedRestaurar; pedRestaurar = 0; return v; }
 int guia_pediu_guia_cheio(void)    { int v = pedGuiaCheio; pedGuiaCheio = 0; return v; }
+int guia_usa_preview(void) {
+  if (!previewLido) previewLer();
+  return gRetrato() && previewLigado;
+}
 void guia_preview_rect(float *x, float *y, float *w, float *h) {
   gTopoMedir();
   *x = G_PREVIEW_X; *y = G_PREVIEW_Y; *w = G_PREVIEW_W; *h = G_PREVIEW_H;
@@ -8117,17 +8121,30 @@ void guia_a11y(char *dst, size_t n) {
       ultCat = bcCatSel;
       return;
     }
+    if (bcZona == 3 && bcCatSel == BC_CAT_JOGOS) {
+      int esp[BC_ESPORTE_N + 1];
+      int cn = bcJogosSportChips(esp, NULL);
+      int fi = (bcSportChipFoco >= 0 && bcSportChipFoco < cn) ? esp[bcSportChipFoco] : -1;
+      snprintf(dst, n, "Filtro de esportes. %s, botão", fi < 0 ? "Todos" : bcEsporteNome(fi));
+      ultZona = 3;
+      ultCat = bcCatSel;
+      return;
+    }
     // bcZona == 1: grade de canais (ou Jogos de hoje)
     if (bcCatSel == BC_CAT_JOGOS) {
+      int vn = bcJogosVisiveisN();
       ultZona = 1;
       ultCat = bcCatSel;
-      if (bcJogosPubN <= 0) {
+      if (vn <= 0) {
         snprintf(dst, n, "%s", bcJogosPubCarregando ? "Carregando jogos de hoje" : "Nenhum jogo encontrado para hoje");
       } else {
-        int ji = (bcJogoSel >= 0 && bcJogoSel < bcJogosPubN) ? bcJogoSel : 0;
-        const BcJogo *jg = &bcJogosPub[ji];
-        snprintf(dst, n, "Jogos de hoje. %s versus %s, %s, %d de %d",
-                 jg->casa, jg->fora, jg->status[0] ? jg->status : jg->hora, ji + 1, bcJogosPubN);
+        int vi = (bcJogoSel >= 0 && bcJogoSel < vn) ? bcJogoSel : 0;
+        int absIdx = bcJogosVisivelIdx(vi);
+        const BcJogo *jg = absIdx >= 0 ? &bcJogosPub[absIdx] : &bcJogosPub[0];
+        snprintf(dst, n, "%s. %s %s %s, %s, %d de %d",
+                 bcEsporteNome(jg->esporte),
+                 jg->casa, jg->fora[0] ? "versus" : "", jg->fora,
+                 jg->status[0] ? jg->status : jg->hora, vi + 1, vn);
       }
       return;
     }
