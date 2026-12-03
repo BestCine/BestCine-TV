@@ -24,6 +24,7 @@
 
 #define NV_RECON_MAX 3
 #define NV_RECON_PRAZO_MS 30000u
+#define NV_RECON_PRAZO_P2P_MS 65000u
 // Quanto a reproducao precisa andar, alem do ponto em que caiu, para a queda
 // contar como superada. Sem esta folga um recarregar que abre e cai de novo
 // logo em seguida zeraria o contador a cada vez, e a rede morta viraria um
@@ -75,9 +76,25 @@ static inline int nv_recon_vencida(NvReconexao *r, unsigned agora) {
 }
 
 // A backend that never reports READY/error must still consume its retry.
-static inline int nv_recon_expirou(const NvReconexao *r, unsigned agora) {
+static inline int nv_recon_expirou_prazo(const NvReconexao *r, unsigned agora, unsigned prazoMs) {
   return r->tentativa && !r->pendente && !r->esgotou &&
-         agora - r->abriu >= NV_RECON_PRAZO_MS;
+         agora - r->abriu >= prazoMs;
+}
+
+static inline int nv_recon_expirou(const NvReconexao *r, unsigned agora) {
+  return nv_recon_expirou_prazo(r, agora, NV_RECON_PRAZO_MS);
+}
+
+// URL gerada pelo motor P2P embutido: http://127.0.0.1:<porta>/stream/<id>.
+// Inline aqui para funcionar tambem nos testes isolados sem linkar p2pmotor.c.
+static inline int nv_recon_url_p2p(const char *u) {
+  const char *p;
+  if (!u || !*u) return 0;
+  if (!strncmp(u, "http://127.0.0.1:", 17)) p = u + 17;
+  else if (!strncmp(u, "http://localhost:", 17)) p = u + 17;
+  else return 0;
+  while (*p >= '0' && *p <= '9') p++;
+  return strncmp(p, "/stream/", 8) == 0;
 }
 
 // Posicao corrente da reproducao. Passou NV_RECON_FIRME_SEG alem do ponto da

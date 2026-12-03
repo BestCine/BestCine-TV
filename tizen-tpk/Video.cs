@@ -310,13 +310,24 @@ namespace NuvioTpk
         public void Tique()
         {
             var f = Volatile.Read(ref fio);
+#if NV_TPK40
+            // Tizen 4/5 can block State/GetPlayPosition for seconds while Prepare
+            // or a seek is in progress. Do not start another poll in that window.
+            if (opening || buscando) return;
+#endif
             if (f == null || Interlocked.Exchange(ref f.consulta, 1) != 0) return;
             int minha = Volatile.Read(ref sessao);
             // Polling must not occupy the command queue: firmware reads can take seconds.
             int ger = Volatile.Read(ref posGer);
             _ = Task.Run(() => {
+#if NV_TPK40
+                if (opening || buscando) { Volatile.Write(ref f.consulta, 0); return; }
+#endif
                 var p = Volatile.Read(ref player);
                 long inicio = Stopwatch.GetTimestamp();
+#if NV_TPK40
+                bool failed = false;
+#endif
                 try {
                     if (p != null && playerSessao == minha && minha == Volatile.Read(ref sessao) && p.State == PlayerState.Playing) {
                         int ms = p.GetPlayPosition();
@@ -324,12 +335,40 @@ namespace NuvioTpk
                     }
                 } catch (InvalidOperationException e) {
                     Log("posicao: " + e.Message);
+#if NV_TPK40
+                    failed = true;
+#else
                     Preso(minha, -1);
+#endif
                 } catch { }
                 finally {
                     long ms = (Stopwatch.GetTimestamp() - inicio) * 1000 / Stopwatch.Frequency;
                     if (ms >= 50) Log("[video] tpk consulta posicao levou " + ms + " ms (fio video)");
+#if NV_TPK40
+                    // A slow/failed call that merely overlapped a seek/open is evidence of
+                    // the firmware being busy, not of a stuck player. Two consecutive
+                    // failures outside that window are needed before EV_PRESO.
+                    bool duringSeek = opening || buscando || ger != Volatile.Read(ref posGer);
+                    if (!duringSeek && minha == Volatile.Read(ref sessao)) {
+                        if (failed || ms >= 4000) {
+                            if (ms >= 4000) NvVid.Evento(EV_CONSULTA_LENTA, 0, 0);
+                            int falhas = Interlocked.Increment(ref pollFailures);
+                            long agora = Stopwatch.GetTimestamp();
+                            long desde = Volatile.Read(ref pollFalhouDesde);
+                            if (desde == 0) {
+                                Interlocked.CompareExchange(ref pollFalhouDesde, agora, 0);
+                                desde = agora;
+                            }
+                            long decorridoMs = (agora - desde) * 1000 / Stopwatch.Frequency;
+                            if ((ms >= 4000 && falhas >= 2) || (falhas >= 5 && decorridoMs >= 3000)) Preso(minha, -1);
+                        } else {
+                            Volatile.Write(ref pollFailures, 0);
+                            Volatile.Write(ref pollFalhouDesde, 0);
+                        }
+                    }
+#else
                     if (ms >= 5000 && minha == Volatile.Read(ref sessao)) NvVid.Evento(EV_CONSULTA_LENTA, 0, 0);
+#endif
                     Volatile.Write(ref f.consulta, 0);
                 }
             });
@@ -372,6 +411,11 @@ namespace NuvioTpk
             lock (trocaTrava)
             {
                 minha = Interlocked.Increment(ref sessao);
+#if NV_TPK40
+                Volatile.Write(ref pollFailures, 0);
+                Volatile.Write(ref pollFalhouDesde, 0);
+                opening = false;
+#endif
                 fio?.Fechar();
                 var velho = player; player = null;
                 var prime = primer; primer = null; primerGen++;
@@ -418,6 +462,9 @@ namespace NuvioTpk
             posMs = 0; acabou = false; Interlocked.Increment(ref posGer);
             buscando = false; buscaPend = pausaPend = -1;
             aspectoRecusado = false;
+#if NV_TPK40
+            opening = true;
+#endif
             try
             {
                 var p = new Player();
@@ -484,6 +531,9 @@ namespace NuvioTpk
                 NvVid.Evento(EV_PRONTO, dur, 0);
                 if (minha != Volatile.Read(ref sessao)) return;
                 p.Start();
+#if NV_TPK40
+                if (minha == Volatile.Read(ref sessao)) opening = false;
+#endif
                 windowMetrics.Invalidate();
                 AplicaVolume(p, "start");
                 NvVid.Evento(EV_TOCANDO, 0, 0);
@@ -506,6 +556,12 @@ namespace NuvioTpk
                 Log("abrir: " + e);
                 NvVid.Evento(EV_ERRO, -1, 0);
             }
+#if NV_TPK40
+            finally
+            {
+                if (minha == Volatile.Read(ref sessao)) opening = false;
+            }
+#endif
         }
 
         // CANARIO (#137, Samsung TV Plus tocando por baixo do Nuvio). O relato:
@@ -606,7 +662,14 @@ namespace NuvioTpk
 
         bool Liberar(ref Player p) { if (!Liberar(p)) return false; Volatile.Write(ref p, null); return true; }
 
+#if NV_TPK40
+        volatile bool buscando;
+        volatile bool opening;
+        int pollFailures;
+        long pollFalhouDesde;
+#else
         bool buscando;
+#endif
         int buscaPend = -1, pausaPend = -1;
 
         void Pausar(bool pausa)
@@ -670,7 +733,13 @@ namespace NuvioTpk
                 return;
             }
             catch (Exception e) { Log("buscar: " + e.Message); NvVid.Evento(EV_BUSCA_FALHOU, ms, 0); return; }
-            finally { if (!expirou && minha == Volatile.Read(ref sessao)) buscando = false; }
+            finally { if (!expirou && minha == Volatile.Read(ref sessao)) {
+#if NV_TPK40
+                Volatile.Write(ref pollFailures, 0);
+                Volatile.Write(ref pollFalhouDesde, 0);
+#endif
+                buscando = false;
+            } }
             if (minha != Volatile.Read(ref sessao)) return;
             // SetPlayPositionAsync terminou: nao disputar Pause/outro seek com
             // a transicao que produz evento 3; o cache ja recebeu o alvo aceito.

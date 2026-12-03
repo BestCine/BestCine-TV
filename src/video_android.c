@@ -29,6 +29,7 @@
 #include "marco.h"
 #include "streams.h"
 #include "video.h"
+#include "video_reconexao.h"
 #include "mediaurl.h"
 #include "ajustes.h"
 #include "xtream.h"
@@ -1005,16 +1006,19 @@ void video_bombear(void) {
     fflush(stdout);
     reconBuscarMs = -1;
   }
-  if (!falhou && (!prontoLoad || reconBuscarMs >= 0 || (!pausaPedida && bufferando)) &&
-      nv_recon_expirou(&recon, SDL_GetTicks())) {
-    reconErroCod = 2002; reconErroPend = 1;
-    snprintf(erroTxt, sizeof erroTxt, "2002 player error: recovery timeout");
-  }
-  // A silent VOD stall also needs recovery when Media3 never emits an error.
-  if (!falhou && reconPermitida && reconIniciou && !pausaPedida && !nv_recon_ativa(&recon) &&
-      bufferando && SDL_GetTicks() - bufferDesde >= NV_RECON_PRAZO_MS) {
-    reconErroCod = 2002; reconErroPend = 1;
-    snprintf(erroTxt, sizeof erroTxt, "2002 player error: stalled download");
+  {
+    unsigned prazo = nv_recon_url_p2p(urlAtual) ? NV_RECON_PRAZO_P2P_MS : NV_RECON_PRAZO_MS;
+    if (!falhou && (!prontoLoad || reconBuscarMs >= 0 || (!pausaPedida && bufferando)) &&
+        nv_recon_expirou_prazo(&recon, SDL_GetTicks(), prazo)) {
+      reconErroCod = 2002; reconErroPend = 1;
+      snprintf(erroTxt, sizeof erroTxt, "2002 player error: recovery timeout");
+    }
+    // A silent VOD stall also needs recovery when Media3 never emits an error.
+    if (!falhou && reconPermitida && reconIniciou && !pausaPedida && !nv_recon_ativa(&recon) &&
+        bufferando && SDL_GetTicks() - bufferDesde >= prazo) {
+      reconErroCod = 2002; reconErroPend = 1;
+      snprintf(erroTxt, sizeof erroTxt, "2002 player error: stalled download");
+    }
   }
   if (reconErroPend) {
     int antes = recon.tentativa;

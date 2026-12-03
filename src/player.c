@@ -43,6 +43,7 @@
 #include "posplay.h"
 #include "extras.h"
 #include "video.h"
+#include "video_reconexao.h"
 #include "seekprobe.h"
 #include "faixas.h"
 #include "gfx.h"
@@ -1024,8 +1025,13 @@ static void erroCausaDoPlayer(void) {
     else snprintf(erroTitulo, sizeof erroTitulo, "%s", i18n("O servidor da fonte recusou o link."));
     snprintf(erroDica, sizeof erroDica, "%s", i18n("O problema é do add-on ou do debrid, não do app. Abra Fontes e tente outra fonte."));
   } else if (causa == FS_CAUSA_REDE) {
-    snprintf(erroTitulo, sizeof erroTitulo, "%s", i18n("Sua conexão não chegou até a fonte."));
-    snprintf(erroDica, sizeof erroDica, "%s", i18n("Confira a internet da TV e tente de novo, ou escolha outra fonte."));
+    if (nv_recon_url_p2p(video_url_atual())) {
+      snprintf(erroTitulo, sizeof erroTitulo, "%s", i18n("O P2P demorou para entregar este trecho."));
+      snprintf(erroDica, sizeof erroDica, "%s", i18n("Os peers não responderam a tempo ao avançar ou voltar. Tente de novo ou escolha outra fonte."));
+    } else {
+      snprintf(erroTitulo, sizeof erroTitulo, "%s", i18n("Sua conexão não chegou até a fonte."));
+      snprintf(erroDica, sizeof erroDica, "%s", i18n("Confira a internet da TV e tente de novo, ou escolha outra fonte."));
+    }
   } else {
     snprintf(erroTitulo, sizeof erroTitulo, "%s", i18n("A TV não conseguiu tocar o formato desta fonte."));
     snprintf(erroDica, sizeof erroDica, "%s", i18n("Pode ser a fonte, o app ou a TV. Tente outra fonte; se repetir, envie o registro em Ajustes."));
@@ -2858,6 +2864,7 @@ static void fecharSessao(int manter, int trocaFonte) {
     if (comVideo && !manter) video_parar();
     tv = SDL_GetTicks();
     pausao_fechar();
+    posplay_fechar();
     reacao_fechar();
     episodios_fechar();
     if (!manter) { intro_desligar(); introIdx=introT=introE=-1; }
@@ -4612,7 +4619,7 @@ void player_atualizar(float dt, Uint32 agora) {
   // REDE CAIU no meio do video (video_reconexao.h): um aviso por tentativa.
   { static int reconVisto;
     int t = comVideo ? video_reconectando() : 0;
-    if (t && t != reconVisto) {
+    if (t && !reconVisto) {
       snprintf(toastTexto, sizeof toastTexto, "%s", i18n("Conexão caiu, reconectando…"));
       snprintf(toastIcone, sizeof toastIcone, "aj_wifi-off"); toastCor = 1;
       toastAte = agora + 5000;
@@ -6746,11 +6753,11 @@ void player_desenhar(Uint32 agora) {
   // BASE NA MARGEM INFERIOR: com o video recuado, o painel ocupa o espaco que
   // se abriu. Ancorar acima da barra desperdicaria a faixa que o recuo existe
   // para criar.
-  posplay_desenhar(agora, NV_VTELA_H - PLR_PAD_Y);   // camada ampliada: tela virtual
+  if (!ehCanal()) posplay_desenhar(agora, NV_VTELA_H - PLR_PAD_Y);   // camada ampliada: tela virtual
   // Acima do pos-reproducao quando ele esta no ar (posplay_topo), senao na
   // mesma margem inferior.
   // "O que achou?" na margem de 96 (mockup) ou acima do pos-reproducao.
-  { float base = posplay_visivel() ? posplay_topo(NV_VTELA_H) : NV_VTELA_H - 96.0f;
+  { float base = (!ehCanal() && posplay_visivel()) ? posplay_topo(NV_VTELA_H) : NV_VTELA_H - 96.0f;
     if (reacao_visivel()) {
       // O video um degrau mais escuro e o veu leve de baixo, sob o cartao.
       gfx_cor(tela, 0, 0, 0, 0, 0.25f * entrada);

@@ -286,8 +286,8 @@ void mkvfix_parar(void) {}
 #endif
 
 #define MF_JANELA     16384      // primeira leitura: o SeekHead mora nos primeiros bytes
-#define MF_VIVOS      8          // conexoes do player ao mesmo tempo
-#define MF_PARADO_MS  25000L     // o CDN sem mandar byte por isto: desiste da conexao
+#define MF_VIVOS      16         // conexoes do player ao mesmo tempo (evita 503 em trocas/reconexoes)
+#define MF_PARADO_MS  20000L     // o CDN sem mandar byte por isto: desiste e tenta reconectar upstream
 #define MF_CAB        4096
 #define MF_TRACKS_MAX (4L * 1024 * 1024)   // Tracks maior que isto: nao esconde (nunca visto: 243 KB)
 
@@ -298,6 +298,7 @@ typedef struct {
   char *origem;                  // de onde pedir link novo (pode ser NULL)
   int usenet, item, file;        // selected TorBox file, owned by this session
   int relay;                     // #648: repasse puro de bytes (cabecalhos que a TV nao manda)
+  int ehMp4;                     // extensao local v.mp4 quando origem/destino final e MP4
   pthread_mutex_t m;
   char up[8192];                 // o link de verdade (final, depois de redirect), sob m
   int upSemCab;                  // o final e de outra origem: sem cabecalhos
@@ -368,6 +369,29 @@ static void definirEstado(Sess *s, int e, const char *porque) {
   fflush(stdout);
 }
 
+static int mfUrlEhMp4(const char *u) {
+  const char *p, *fim;
+  size_t n;
+  if (!u) return 0;
+  p = strstr(u, "://"); p = p ? p + 3 : u;
+  p += strcspn(p, "/?#");
+  fim = p + strcspn(p, "?#");
+  n = (size_t)(fim - p);
+  return n >= 4 && !strncasecmp(fim - 4, ".mp4", 4);
+}
+static int mfEhTextoManifesto(const unsigned char *b, long n) {
+  long i = 0, r;
+  if (!b || n <= 0) return 0;
+  while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n')) i++;
+  if (i >= n) return 0;
+  r = n - i;
+  return (r >= 7 && !strncasecmp((const char *)(b + i), "#EXTM3U", 7)) ||
+         (r >= 4 && !strncasecmp((const char *)(b + i), "<MPD", 4)) ||
+         (r >= 5 && !strncasecmp((const char *)(b + i), "<html", 5)) ||
+         (r >= 9 && !strncasecmp((const char *)(b + i), "<!doctype", 9)) ||
+         b[i] == '{';
+}
+
 static unsigned char *ler(Sess *s, int64_t ini, int64_t fim, long *n, int64_t *total, int *st) {
   char up[8192], fin[8192] = "";   // rede.c escreve ate 8192 no final
   int cross = 0, semCab;
@@ -382,6 +406,7 @@ static unsigned char *ler(Sess *s, int64_t ini, int64_t fim, long *n, int64_t *t
     pthread_mutex_lock(&s->m);
     snprintf(s->up, sizeof s->up, "%s", fin);
     s->upSemCab = s->upSemCab || cross;
+    if (mfUrlEhMp4(fin)) s->ehMp4 = 1;
     pthread_mutex_unlock(&s->m);
   }
   return b;
@@ -441,7 +466,11 @@ static void *fioSonda(void *u) {
     char x[96]; snprintf(x, sizeof x, "header not readable (HTTP %d, %ld bytes)", st, n);
     definirEstado(s, MKVFIX_FALHOU, x); goto fim;
   }
-  if (!mkvfix_ler_inicio(b, n, &c)) { if (s->relay) s->total = total; definirEstado(s, MKVFIX_NORMAL, "not a Matroska file: nothing to do"); goto fim; }
+  if (!mkvfix_ler_inicio(b, n, &c)) {
+    if (s->relay && total > 0 && !mfEhTextoManifesto(b, n)) s->total = total;
+    definirEstado(s, MKVFIX_NORMAL, "not a Matroska file: nothing to do");
+    goto fim;
+  }
   // Daqui em diante o indice (abaixo) e as legendas (sondaLegendas) sao
   // independentes: o estado so e publicado no fim, com as duas respostas.
   if (c.regiao < 0) { snprintf(msg, sizeof msg, "no SeekHead at the start of the Segment: left to the player"); goto legendas; }
@@ -525,6 +554,7 @@ static void sondar(const char *url, const char *cabecalhos, const char *origem,
   s->origem = origem && *origem && strcmp(origem, url) ? strdup(origem) : NULL;
   snprintf(s->up, sizeof s->up, "%s", url);
   s->usenet = usenet; s->item = item; s->file = file; s->relay = relay;
+  s->ehMp4 = mfUrlEhMp4(url);
   s->total = -1; s->regiao = -1;
   atomic_store(&s->estado, MKVFIX_SONDANDO);
   atomic_store(&s->refs, 2);   // a sessao atual + o fio da sonda
@@ -598,14 +628,28 @@ int mkvfix_e_url(const char *url) {
 }
 
 // --- conexoes -------------------------------------------------------------------
+static void mfDormirMs(Sess *s, int ms) {
+  while (ms > 0 && !s->cancelar) {
+    int fatia = ms > 50 ? 50 : ms;
+    struct timespec ts = { 0, (long)fatia * 1000000L };
+    nanosleep(&ts, NULL);
+    ms -= fatia;
+  }
+}
+
 static int enviar(int sock, const void *b, size_t n, Sess *s) {
   const char *p = b;
   while (n) {
     ssize_t r = send(sock, p, n, MSG_NOSIGNAL);
     if (r < 0 && errno == EINTR) continue;
     if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      // Player parado (pausa, buffer cheio): espera; so o fim da sessao solta.
+      // Player parado (pausa, buffer cheio): espera em fatias sem queimar CPU.
+      struct pollfd pf = { sock, POLLOUT, 0 };
       if (s->cancelar) return 0;
+      int pr = poll(&pf, 1, 200);
+      if (s->cancelar) return 0;
+      if (pr < 0 && errno != EINTR) return 0;
+      if (pr > 0 && (pf.revents & (POLLERR | POLLNVAL))) return 0;
       continue;
     }
     if (r <= 0) return 0;
@@ -758,24 +802,42 @@ static void *atender(void *u) {
   e.prox = e.ini;
   if (e.head) { enviarCab(&e); goto sai; }
   t0 = agoraMs();
-  for (int tentativa = 0; tentativa < 2; tentativa++) {
-    char up[8192];
-    int semCab, st = 0, cross = 0, r;
-    int64_t veio = 0, total = -1;
-    pthread_mutex_lock(&s->m);
-    snprintf(up, sizeof up, "%s", s->up); semCab = s->upSemCab;
-    pthread_mutex_unlock(&s->m);
-    r = rede_fluxo64(up, semCab ? "" : s->cab, e.prox, ralo, &e, &total, &st,
-                     &s->cancelar, NULL, &cross, MF_PARADO_MS, &veio);
-    if (e.prox > e.fim || e.falhouEnvio || s->cancelar) break;
-    if (r < 0 && !e.cabFeito && (st == 403 || st == 404 || st == 410) && tentativa == 0 && renovar(s)) continue;
-    if (r < 0 || e.prox <= e.fim) {
-      if (!e.cabFeito) responder(sock, 502, "Bad Gateway", 0);
-      printf("[mkvfix] #%u bytes %lld-%lld: the CDN stopped after %lld bytes (HTTP %d)\n", e.nr,
-             (long long)e.ini, (long long)e.fim, (long long)(e.prox - e.ini), st);
-      fflush(stdout);
+  { int renovou = 0;
+    for (int tentativa = 0; tentativa < 5; tentativa++) {
+      char up[8192];
+      int semCab, st = 0, cross = 0, r;
+      int64_t veio = 0, total = -1;
+      pthread_mutex_lock(&s->m);
+      snprintf(up, sizeof up, "%s", s->up); semCab = s->upSemCab;
+      pthread_mutex_unlock(&s->m);
+      r = rede_fluxo64(up, semCab ? "" : s->cab, e.prox, ralo, &e, &total, &st,
+                       &s->cancelar, NULL, &cross, MF_PARADO_MS, &veio);
+      if (e.prox > e.fim || e.falhouEnvio || s->cancelar) break;
+      if (tentativa < 4) {
+        struct pollfd pcli = { sock, 0, 0 };
+        if (poll(&pcli, 1, 0) > 0 && (pcli.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+        if ((st == 403 || st == 404 || st == 410) && !renovou) renovou = renovar(s);
+        // Se HTTP final diferente de 403/404/410 bloqueou sem Range ou falhou 416, nao insiste em loop
+        if (st == 416) {
+          if (!e.cabFeito) responder(sock, 416, "Range Not Satisfiable", 0);
+          break;
+        }
+        printf("[mkvfix] #%u bytes %lld-%lld: upstream %s em %lld/%lld (HTTP %d, tent=%d/5) — retomando\n",
+               e.nr, (long long)e.ini, (long long)e.fim, r < 0 ? "caiu" : "fechou cedo",
+               (long long)(e.prox - e.ini), (long long)(e.fim - e.ini + 1), st, tentativa + 1);
+        fflush(stdout);
+        mfDormirMs(s, tentativa == 0 ? 150 : 350 * tentativa);
+        if (s->cancelar) break;
+        continue;
+      }
+      if (r < 0 || e.prox <= e.fim) {
+        if (!e.cabFeito) responder(sock, 502, "Bad Gateway", 0);
+        printf("[mkvfix] #%u bytes %lld-%lld: the CDN stopped after %lld bytes (HTTP %d)\n", e.nr,
+               (long long)e.ini, (long long)e.fim, (long long)(e.prox - e.ini), st);
+        fflush(stdout);
+      }
+      break;
     }
-    break;
   }
   { int64_t len = e.prox - e.ini;
     int tocou = s->regiaoN > 0 && e.ini < s->regiao + s->regiaoN && e.prox > s->regiao;
@@ -840,7 +902,7 @@ int mkvfix_url(char *out, size_t n) {
   int ok = 0;
   pthread_mutex_lock(&G);
   if (atual && servivel(atual) && subir()) {
-    snprintf(out, n, "http://127.0.0.1:%d/%s/v.mkv", porta, atual->token);
+    snprintf(out, n, "http://127.0.0.1:%d/%s/%s", porta, atual->token, atual->ehMp4 ? "v.mp4" : "v.mkv");
     ok = 1;
   }
   pthread_mutex_unlock(&G);

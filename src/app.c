@@ -1243,6 +1243,44 @@ static void renovarListaDoPlayer(void) {
 // proxy, com os cabecalhos do addon em todo pedido (playlist e segmentos). O
 // proxy redireciona o que ja e TS continuo ou nao e playlist, entao o caminho
 // que ja tocava nao muda. Desligado em Ajustes > Live TV, como no Xtream.
+#ifdef NV_TPK
+static int tpkCabNomeIgual(const char *a, size_t alen, const char *lit, size_t llen) {
+  if (alen != llen) return 0;
+  for (size_t i = 0; i < llen; i++) {
+    unsigned char ca = (unsigned char)a[i], cb = (unsigned char)lit[i];
+    if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+    if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+    if (ca != cb) return 0;
+  }
+  return 1;
+}
+
+// Samsung Tizen.Multimedia.Player (Video.cs) applies User-Agent and Cookie
+// natively and plays HLS (.m3u8) directly with native A/V PTS sync and
+// discontinuity handling. Routing every addon HLS channel through proxyts
+// converts it into a continuous raw MPEG-TS stream, which can stall and drift
+// A/V sync on Live TV. Only route through proxyts automatically on .tpk when
+// custom headers beyond User-Agent/Cookie are required (or user/fallback asks).
+static int tpkPrecisaProxyCabecalhos(const char *cabs) {
+  const char *p = cabs;
+  while (p && *p) {
+    const char *nl = strchr(p, '\n');
+    size_t len = nl ? (size_t)(nl - p) : strlen(p);
+    while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+    const char *col = memchr(p, ':', len);
+    if (col && col > p) {
+      size_t nlen = (size_t)(col - p);
+      while (nlen > 0 && (p[nlen - 1] == ' ' || p[nlen - 1] == '\t')) nlen--;
+      if (!tpkCabNomeIgual(p, nlen, "User-Agent", 10) &&
+          !tpkCabNomeIgual(p, nlen, "Cookie", 6))
+        return 1;
+    }
+    p = nl ? nl + 1 : NULL;
+  }
+  return 0;
+}
+#endif
+
 static const char *urlCanal(const Stream *s, char *buf, size_t n) {
   const char *id = player_id_canal();
   canalViaProxy = canalDiretoTentado = 0;
@@ -1252,6 +1290,11 @@ static const char *urlCanal(const Stream *s, char *buf, size_t n) {
   video_definir_cabecalhos(s->cabecalhos);
   int salvoProxy = guia_proxy_do_canal(id, -1);
   int usarProxy = salvoProxy < 0 ? ajustes_livetv_proxy() : salvoProxy;
+#ifdef NV_TPK
+  if (salvoProxy < 0 && id[0] && !xtream_e_id(id) && !stalker_e_id(id) &&
+      !tpkPrecisaProxyCabecalhos(s->cabecalhos))
+    usarProxy = 0;
+#endif
   // A source-specific diagnostic overrides the direct continuous-TS shortcut.
   if (salvoProxy == 1 && proxyts_disponivel() &&
       proxyts_candidata(s->url, s->mp4) &&
@@ -1307,8 +1350,13 @@ static int retentarCanal(void) {
     }
     canalDiretoTentado = 1;
   }
-  if (!canalDiretoTentado && mesma && nv_webos_major() > 0 &&
-      video_buffer_fim() > 0 && !video_decoder_anunciou() &&
+  int tentarProxyFallback =
+#ifdef NV_TPK
+      (mesma && !mesma->tsContinuo);
+#else
+      nv_webos_major() > 0 && video_buffer_fim() > 0 && !video_decoder_anunciou();
+#endif
+  if (!canalDiretoTentado && mesma && tentarProxyFallback &&
       proxyts_disponivel() && proxyts_candidata(mesma->url, mesma->mp4)) {
     static char url[NV_MEDIA_URL_MAX + 128];
     if (strlen(mesma->url) + strlen(PROXYTS_PREFIXO) >= sizeof url) return 0;
@@ -3317,7 +3365,7 @@ static void renovarVodInterrompido(void) {
       video_pos() >= vodRenovarPos + 10.0) vodRenovou = 0;
   if (vodRenovou || fonteFalhaPos <= 0.0 || !video_falhou() ||
       !player_aberto() || player_quer_sair() || player_id_canal()[0] ||
-      aguardandoFonte || player_fonte_falhou()) return;
+      p2pmotor_e_url(video_url_atual()) || aguardandoFonte || player_fonte_falhou()) return;
   int causa = fontesonda_causa(video_erro_texto(), NULL);
   if (causa != FS_CAUSA_REDE && causa != FS_CAUSA_HTTP) return;
   char alvo[64]; alvoPlayer(alvo, sizeof alvo);
@@ -6314,7 +6362,8 @@ void app_atualizar(float dt, Uint32 agora) {
     unsigned bufferMs = video_bufferando_ms();
     unsigned travaMs = CANAL_TRAVA_MS, paradoMs = NV_LS_PARADO_MS;
 #ifdef NV_ANDROID
-    if (bufferMs) {
+    if (player_carregando() && espera > travaMs) travaMs = espera;
+    if (bufferMs && !player_carregando()) {
       paradoMs = nv_ls_buffer_prazo(video_live_segmento_ms());
       // Give the same-source watchdog its normal four-second lead over failover.
       if (paradoMs > NV_LS_PARADO_MS) travaMs = paradoMs + 4000u;

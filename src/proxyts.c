@@ -71,6 +71,7 @@ static volatile int *cancelarEmCurso;
 // --- playlist -----------------------------------------------------------------
 typedef struct {
   int  alvo;            // EXT-X-TARGETDURATION (s)
+  int  segMs;           // last #EXTINF duration (ms), or 0 when absent
   long seq0;            // EXT-X-MEDIA-SEQUENCE
   int  n;
   char uri[PX_SEG_MAX][1024];
@@ -119,6 +120,10 @@ static int pxLer(const char *texto, const char *base, PxLista *l) {
     char linha[1024];
     snprintf(linha, sizeof linha, "%.*s", (int)(k < sizeof linha ? k : sizeof linha - 1), p);
     if (!strncmp(linha, "#EXT-X-TARGETDURATION:", 22)) l->alvo = atoi(linha + 22);
+    else if (!strncmp(linha, "#EXTINF:", 8)) {
+      double d = strtod(linha + 8, NULL);
+      if (d > 0.2 && d <= 30.0) l->segMs = (int)(d * 1000.0 + 0.5);
+    }
     else if (!strncmp(linha, "#EXT-X-MEDIA-SEQUENCE:", 22)) l->seq0 = atol(linha + 22);
     else if (!strncmp(linha, "#EXT-X-ENDLIST", 14)) l->fim = 1;
     else if (!strncmp(linha, "#EXT-X-KEY:", 11) && !strstr(linha, "METHOD=NONE")) l->cifrado = 1;
@@ -366,6 +371,12 @@ static int pxEntregar(PxConexao *c, const void *b, size_t n) {
   return 1;
 }
 
+static uint64_t pxAgoraMs(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
 static void pxHls(PxConexao *c, const char *urlLista, const char *cabs) {
   PxLista *lp = malloc(sizeof *lp);
   PxTabelas tab;
@@ -378,6 +389,7 @@ static void pxHls(PxConexao *c, const char *urlLista, const char *cabs) {
 #define l (*lp)
   while (pxViva(c)) {
     int i, novos = 0;
+    uint64_t cicloIni = pxAgoraMs();
     if (!pxPlaylist(urlLista, cabs, &l, base, sizeof base)) {
       if (++falhas >= PX_FALHAS_MAX) { printf("[proxy-ts] playlist falhou %d vezes: fim\n", falhas); break; }
       pxDormir(c, 1000);
@@ -451,9 +463,24 @@ static void pxHls(PxConexao *c, const char *urlLista, const char *cabs) {
       printf("[proxy-ts] %d s sem segmento novo: fim\n", PX_SEM_NOVO_S);
       break;
     }
-    // REFRESH: metade do alvo quando nada veio (o segmento seguinte esta para
-    // sair), o alvo inteiro depois de entregar.
-    pxDormir(c, (novos ? l.alvo * 1000 : l.alvo * 500));
+    // REFRESH: descontar o tempo gasto baixando playlist e segmentos para nao
+    // atrasar atras da ponta ao vivo; usar o #EXTINF real se menor que
+    // TARGETDURATION, e acordar rapido (<= 500 ms) quando nenhum segmento saiu.
+    {
+      int cadencia = l.alvo * 1000;
+      if (l.segMs > 0 && l.segMs < cadencia) cadencia = l.segMs;
+      if (novos) {
+        uint64_t gasto = pxAgoraMs() - cicloIni;
+        int espera = gasto < (uint64_t)cadencia ? (int)((uint64_t)cadencia - gasto) : 0;
+        if (espera < 200) espera = 200;
+        pxDormir(c, espera);
+      } else {
+        int espera = cadencia / 4;
+        if (espera < 250) espera = 250;
+        if (espera > 500) espera = 500;
+        pxDormir(c, espera);
+      }
+    }
   }
 fim:
 #undef l

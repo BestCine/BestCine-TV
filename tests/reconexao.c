@@ -78,6 +78,18 @@ int main(void) {
   assert(!nv_recon_rede_avplay("PLAYER_ERROR_NOT_SUPPORTED_FILE"));
   assert(!nv_recon_rede_avplay(""));
 
+  assert(nv_recon_url_p2p("http://127.0.0.1:49152/stream/1"));
+  assert(nv_recon_url_p2p("http://localhost:8080/stream/abc"));
+  assert(!nv_recon_url_p2p("http://127.0.0.1:49152/abc/movie.mkv"));
+  assert(!nv_recon_url_p2p("https://cdn.example/video.mp4"));
+
+  nv_recon_zerar(&r);
+  assert(nv_recon_erro(&r, 1, 1000u, 50.0));
+  assert(nv_recon_vencida(&r, 4000u));
+  assert(!nv_recon_expirou_prazo(&r, 4000u + 45000u, NV_RECON_PRAZO_P2P_MS));
+  assert(nv_recon_expirou(&r, 4000u + NV_RECON_PRAZO_MS));
+  assert(nv_recon_expirou_prazo(&r, 4000u + NV_RECON_PRAZO_P2P_MS, NV_RECON_PRAZO_P2P_MS));
+
   printf("reconexao: ok\n");
   return 0;
 }

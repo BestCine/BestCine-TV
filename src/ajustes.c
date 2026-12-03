@@ -11750,6 +11750,37 @@ int ajustes_rapido_cor_definir(int i) {
   return r;
 }
 
+void ajustes_fontes_filtros_ler(unsigned *q, unsigned *l, unsigned *t, unsigned *s) {
+  unsigned vq = 0, vl = 0, vt = 0, vs = 0;
+  char cam[1024];
+  FILE *f;
+  if (q) *q = 0;
+  if (l) *l = 0;
+  if (t) *t = 0;
+  if (s) *s = 0;
+  if (!dados_caminho(cam, sizeof cam, "fontes_filtros.txt")) return;
+  f = fopen(cam, "r");
+  if (!f) return;
+  if (fscanf(f, "q=%u l=%u t=%u s=%u", &vq, &vl, &vt, &vs) == 4) {
+    if (q) *q = vq & 0xFu;
+    if (l) *l = vl & 0x7u;
+    if (t) *t = vt & 0x3u;
+    if (s) *s = vs & 0xFu;
+  }
+  fclose(f);
+}
+
+void ajustes_fontes_filtros_gravar(unsigned q, unsigned l, unsigned t, unsigned s) {
+  char cam[1024];
+  FILE *f;
+  if (!dados_caminho(cam, sizeof cam, "fontes_filtros.txt")) return;
+  f = fopen(cam, "w");
+  if (!f) return;
+  fprintf(f, "q=%u l=%u t=%u s=%u\n", q & 0xFu, l & 0x7u, t & 0x3u, s & 0xFu);
+  fclose(f);
+  dados_sincronizar_logo();
+}
+
 void ajustes_a11y(char *dst, size_t n) {
   if (!n) return;
   dst[0] = 0;

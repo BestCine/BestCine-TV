@@ -161,6 +161,9 @@ void posplay_fechar(void) {
   preTentou = 0; preEpisodio[0] = preAlvo[0] = 0;
   preVideoTentou = preVideoRenovou = 0;
   visivel = 0; fecharEm = 0; foco = 0;
+  anim = 0.0f;
+  serie = 0; idx = -1; idTitulo[0] = 0;
+  proxT = proxE = 0; proxNome[0] = 0;
   cenaPendente = cenaNoFim = aguardaCena = 0;
   durVista = 0.0; durEstavel = 0.0;   // titulo novo: a duracao comeca de novo
   pedT = pedE = 0; pedTitulo = -1;

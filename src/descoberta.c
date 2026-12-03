@@ -3126,7 +3126,10 @@ static int lerManifesto(int iAddon, const char *base, Decl *saida, int max,
     if (tipo[0] && id[0]) {
       Decl local, *d;
       int exige = exigeBusca(p, f), guardar = 0;
-      registrarNomeCatalogo(base, tipo, id, nome);
+      const char *nomeExibir = (baseEhCinemeta(base) && !strcasecmp(nome, "Featured"))
+                                   ? "Destaques"
+                                   : nome;
+      registrarNomeCatalogo(base, tipo, id, nomeExibir);
       registrarExtrasCatalogo(base, tipo, id, p, f);
       if (!ativo) { p = js_prox(f); continue; }
       // QUEM A COTA LE sai de escolherPelaCota; sem escolha (cabem todos, ou a
@@ -3181,7 +3184,7 @@ static int lerManifesto(int iAddon, const char *base, Decl *saida, int max,
           // Raiz do MANIFESTO: "name" tambem existe em cada catalogs[] e ha
           // manifesto que escreve catalogs antes de name (ver addons.c).
           js_texto_raiz(corpo, "name", nomeAddon, sizeof nomeAddon);
-          formatarTitulo(nome, tipo, rotulo, sizeof rotulo);
+          formatarTitulo(nomeExibir, tipo, rotulo, sizeof rotulo);
           desc_alvo_busca(base, tipo, id, rotulo,
                           nomeAddon[0] ? nomeAddon
                                        : (addonId[0] ? addonId : "addon"));
@@ -3192,7 +3195,7 @@ static int lerManifesto(int iAddon, const char *base, Decl *saida, int max,
       snprintf(d->id,   sizeof d->id,   "%s", id);
       addons_catalogo_chave(addonId, base, tipo, id, d->chave, sizeof d->chave);
       snprintf(d->desativar, sizeof d->desativar, "%s_%s_%s_%s", base, tipo, id, nome);
-      formatarTitulo(nome, tipo, d->titulo, sizeof d->titulo);
+      formatarTitulo(nomeExibir, tipo, d->titulo, sizeof d->titulo);
       // Nome legivel do addon, para a linha "de <addon>" sob o titulo da
       // fileira de resultados. O manifesto tem `name`; sem ele fica o id.
       { char an[96] = "";

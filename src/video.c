@@ -856,6 +856,25 @@ static void montarVideoData(char *vd, size_t n, const char *ctx,
     "}}", ctx, vidBits, vidTaxa, htipo, vidH, vidW, cor, varr);
 }
 
+// Payload enxuto para webOS 3.x (ex.: 3.5): sem mediaSei/mediaVui/hfr/specificRendering,
+// campos introduzidos na webOS 4.x que podem fazer o tv.display recusar o videoData e
+// deixar o plano de video mudo (tela preta com som normal).
+static void montarVideoDataLegado(char *vd, size_t n, const char *ctx) {
+  const char *varr = strstr(vidVarredura, "inter") ? "VIDEO_INTERLACED"
+                   : "VIDEO_PROGRESSIVE";
+  snprintf(vd, n,
+    "{\"content\":\"movie\",\"context\":\"%s\",\"video\":{"
+    "\"adaptive\":false,\"bitRate\":%ld,"
+    "\"data3D\":{\"currentPattern\":\"2d\",\"originalPattern\":\"2d\","
+            "\"typeLR\":\"LR\"},"
+    "\"frameRate\":%d.0,\"hdrType\":\"none\","
+    "\"height\":%d,\"width\":%d,"
+    "\"path\":\"network\","
+    "\"pixelAspectRatio\":{\"height\":1,\"width\":1},"
+    "\"rotation\":\"0\",\"scanType\":\"%s\""
+    "}}", ctx, vidBits, vidTaxa, vidH, vidW, varr);
+}
+
 static int acbBindValido(const AcbBind *bind) {
   return bind->sessao == __atomic_load_n(&sessao, __ATOMIC_ACQUIRE) &&
     bind->acb == acb && !strcmp(bind->midia, midia);
@@ -899,7 +918,11 @@ static void *prenderPlano(void *u) {
                                   prim = vuiPrim; trans = vuiTrans; matriz = vuiMatriz; }
     else                           snprintf(htipo, sizeof htipo, "none");
     char vd[2048];
-    montarVideoData(vd, sizeof vd, minha, htipo, prim, trans, matriz);
+    const int usarLegadoInicial = webosMaior() < 4 && !strcmp(htipo, "none");
+    if (usarLegadoInicial)
+      montarVideoDataLegado(vd, sizeof vd, minha);
+    else
+      montarVideoData(vd, sizeof vd, minha, htipo, prim, trans, matriz);
     { char ad[160];
       snprintf(ad, sizeof ad,
                "{\"context\":\"%s\",\"audio\":{\"immersive\":\"none\"}}", minha);
@@ -912,7 +935,9 @@ static void *prenderPlano(void *u) {
       // re-send as SDR/HDR10 won that race and the TV never entered its
       // Dolby Vision mode (no DV popup) although the pipeline said DolbyVision.
       const int dvNosso = dtsSessao && dtsModoDv && !strcmp(htipo, "DolbyVision");
-      printf("[video] videoData=%d (hdrType=%s%s)\n", rvd, htipo, dvNosso ? ", Dolby Vision from the file" : "");
+      printf("[video] videoData=%d (hdrType=%s%s%s)\n", rvd, htipo,
+             usarLegadoInicial ? ", webos3-legado" : "",
+             dvNosso ? ", Dolby Vision from the file" : "");
       if (dvNosso) { /* keep DolbyVision */ }
       else if (!strcmp(htipo, "DolbyVision") && !strcasecmp(vidHdr, "HDR10")) {
         // O ACB aceita DolbyVision e a TV acende o badge mesmo quando o
@@ -930,13 +955,24 @@ static void *prenderPlano(void *u) {
         // imagem. MP4 reconhecido vem como DolbyVision e nao entra aqui.
         esperar(700);
         if (!acbBindValido(bind)) goto fora;
-        montarVideoData(vd, sizeof vd, minha, "none", 2, 2, 2);
+        if (webosMaior() < 4) montarVideoDataLegado(vd, sizeof vd, minha);
+        else montarVideoData(vd, sizeof vd, minha, "none", 2, 2, 2);
         printf("[video] DV nao reconhecido pelo decoder; fallback SDR: %d\n",
                acbVideoData(meuAcb, vd, &tarefa));
       } else if (rvd != 1 && strcmp(htipo, "none")) {
-        montarVideoData(vd, sizeof vd, minha, "none", 2, 2, 2);
-        printf("[video] videoData recusou hdrType=%s, repetindo sem HDR: %d\n",
-               htipo, acbVideoData(meuAcb, vd, &tarefa));
+        if (webosMaior() < 4) montarVideoDataLegado(vd, sizeof vd, minha);
+        else montarVideoData(vd, sizeof vd, minha, "none", 2, 2, 2);
+        int rvd2 = acbVideoData(meuAcb, vd, &tarefa);
+        printf("[video] videoData recusou hdrType=%s, repetindo sem HDR: %d\n", htipo, rvd2);
+        if (rvd2 != 1 && webosMaior() >= 4) {
+          montarVideoDataLegado(vd, sizeof vd, minha);
+          printf("[video] videoData fallback legado webOS 3.x: %d\n",
+                 acbVideoData(meuAcb, vd, &tarefa));
+        }
+      } else if (rvd != 1 && !usarLegadoInicial) {
+        montarVideoDataLegado(vd, sizeof vd, minha);
+        printf("[video] videoData SDR recusado, repetindo payload legado webOS 3.x: %d\n",
+               acbVideoData(meuAcb, vd, &tarefa));
       }
       if (acbAudioData) {
         if (!acbBindValido(bind)) goto fora;
@@ -1464,8 +1500,11 @@ static int eventoPayload(const char *p, unsigned minhaSessao) {
     } else if (!recuperando) {
       // Qualquer outro erro: pode ser a rede caindo com o episodio andando.
       // Quem decide entre reconectar e `falhou` e o video_bombear.
+      // Em P2P local, 100 "Playing error" apos seek/inicio indica peca pendente no loopback.
+      double cod = numeroDe(p, "\"errorCode\":");
       tocando = 0;
-      reconErroRede = nv_recon_rede_ums(numeroDe(p, "\"errorCode\":"));
+      reconErroRede = nv_recon_rede_ums(cod) ||
+                      (cod == 100 && nv_recon_url_p2p(urlAtual) && (reconIniciou || seekEnvEm));
       reconErroPend = 1;
     } else { tocando = 0; falhou = 1; }
   }
@@ -2467,7 +2506,8 @@ void video_bombear(void) {
   if (pronto && posSeg > 0.5) reconIniciou = fonteTocou = 1;
   if (pronto) nv_recon_progresso(&recon, posSeg);
   if (!falhou && (!pronto || (!pausaPedida && bufferandoDesde)) &&
-      nv_recon_expirou(&recon, SDL_GetTicks())) {
+      nv_recon_expirou_prazo(&recon, SDL_GetTicks(),
+                             nv_recon_url_p2p(urlAtual) ? NV_RECON_PRAZO_P2P_MS : NV_RECON_PRAZO_MS)) {
     reconErroRede = 1; reconErroPend = 1;
     snprintf(erroTexto, sizeof erroTexto, "network recovery timeout");
   }

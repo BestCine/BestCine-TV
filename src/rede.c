@@ -14,9 +14,11 @@
 #include <string.h>
 #include <strings.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <time.h>
 #include <limits.h>
 #include <ctype.h>
+#include "bc_relogio.h"
 
 /* Jobs nao dependem de TLS nem dos controles antigos por fio. O grupo e
  * retido pelos jobs, e a requisicao retem seu job ate terminar. */
@@ -105,14 +107,20 @@ void rede_resposta_limpar(RedeResposta *r) {
 
 // BestCine DNS Proprio Anti-Bloqueio (DoH): padrao Cloudflare (1.1.1.1).
 static int bcDnsModo = REDE_DNS_CLOUDFLARE;
+static unsigned long bcDohModoGen;
 int rede_dns_modo(void) {
   return __atomic_load_n(&bcDnsModo, __ATOMIC_ACQUIRE);
 }
 void rede_definir_dns(int modo) {
   if (modo < REDE_DNS_CLOUDFLARE || modo > REDE_DNS_SISTEMA) modo = REDE_DNS_CLOUDFLARE;
-  __atomic_store_n(&bcDnsModo, modo, __ATOMIC_RELEASE);
+  if (__atomic_exchange_n(&bcDnsModo, modo, __ATOMIC_ACQ_REL) != modo) {
+    __atomic_add_fetch(&bcDohModoGen, 1, __ATOMIC_RELEASE);
+  }
 }
 
+#ifndef NV_BESTCINE_URL
+#define NV_BESTCINE_URL ""
+#endif
 #ifndef NV_BESTCINE_CLIENT_SECRET
 #define NV_BESTCINE_CLIENT_SECRET ""
 #endif
@@ -145,13 +153,14 @@ static const char *const *bcAssinarCabecalhos(const char *url, const char *const
   if (pathLen == 0 || pathLen >= sizeof pathOnly) return orig;
   memcpy(pathOnly, bcPos, pathLen);
   pathOnly[pathLen] = 0;
+  bc_relogio_registrar_url_bestcine(url, NV_BESTCINE_URL);
   if (orig) {
     while (orig[n] && n < 27) { out[n] = orig[n]; n++; }
   }
   snprintf(hClient, 80, "X-BestCine-Client: BestCine-TV/%s", NV_VERSAO);
   out[n++] = hClient;
   if (sizeof(NV_BESTCINE_CLIENT_SECRET) > 1 && NV_BESTCINE_CLIENT_SECRET[0]) {
-    ts = (long long)time(NULL);
+    ts = (long long)time(NULL) + bc_relogio_offset_s();
     snprintf(msg, sizeof msg, "%s|%s|%lld", tok, pathOnly, ts);
     admin_hmac_sha256_hex(NV_BESTCINE_CLIENT_SECRET, (const unsigned char *)msg, (unsigned long)strlen(msg), sigHex);
     snprintf(hTs, 48, "X-BestCine-Ts: %lld", ts);
@@ -1299,6 +1308,7 @@ static _Thread_local int redeParcialOk;
 #define OPT_ERRORBUFFER 10010
 #define OPT_POSTFIELDSIZE 60
 #define OPT_PROTOCOLS 181
+#define OPT_IPRESOLVE 113
 #define OPT_RESOLVE 10203
 #define OPT_DOH_URL 10279
 #define OPT_DOH_SSL_VERIFYPEER 306
@@ -1329,23 +1339,63 @@ static time_t (*curl_getdate_fn)(const char *, const time_t *);
 static unsigned curlVersionNum;
 
 // BestCine DNS Anti-Bloqueio (DoH):
-// - libcurl >= 7.62.0 (Android TV, Tizen 6+, webOS recente): CURLOPT_DOH_URL nativo.
-// - libcurl <  7.62.0 (LG webOS 7.53.1, Tizen 4/5): consulta DoH JSON direto por IP
-//   (1.1.1.1 ou 8.8.8.8) com cache em memoria (5 min) + CURLOPT_RESOLVE (desde 7.21.3).
+// - JSON DoH (1.1.1.1 / 8.8.8.8) + CURLOPT_RESOLVE com coalescing por host,
+//   multiplos IPs, bypass de sondas de conectividade e remocao real (-host:port)
+//   no dnsShare quando houver falha ou troca de modo.
+#define BC_DOH_CACHE_N 128
+#define BC_DOH_MAX_IPS 4
 typedef struct {
   char host[128];
-  char ip[48];
+  char ips[BC_DOH_MAX_IPS][48];
+  int nIps, idx;
   int modo;
+  int emVoo;
+  int precisaPurgar;
   unsigned long expMs;
+  unsigned long bloqueadoAteMs;
+  unsigned long modoGen;
 } BcDohEnt;
-#define BC_DOH_CACHE_N 64
+typedef struct {
+  void *lista;
+  char hostPorta[160];
+  unsigned long modoGen;
+} BcDohTls;
 static BcDohEnt bcDohCache[BC_DOH_CACHE_N];
 static unsigned long bcDohPausaAteMs;
+static int bcDohFalhasSeguidas;
 static pthread_mutex_t bcDohTrava = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t bcDohCond = PTHREAD_COND_INITIALIZER;
 static pthread_key_t bcDohListaChave;
 static pthread_once_t bcDohListaUma = PTHREAD_ONCE_INIT;
-static void bcDohListaSoltar(void *p) { if (p && slist_free) slist_free(p); }
+static void bcDohListaSoltar(void *p) {
+  BcDohTls *t = (BcDohTls *)p;
+  if (!t) return;
+  if (t->lista && slist_free) slist_free(t->lista);
+  free(t);
+}
 static void bcDohListaCriar(void) { pthread_key_create(&bcDohListaChave, bcDohListaSoltar); }
+static BcDohTls *bcDohTls(void) {
+  BcDohTls *t;
+  pthread_once(&bcDohListaUma, bcDohListaCriar);
+  t = (BcDohTls *)pthread_getspecific(bcDohListaChave);
+  if (!t) {
+    t = (BcDohTls *)calloc(1, sizeof *t);
+    if (t) pthread_setspecific(bcDohListaChave, t);
+  }
+  return t;
+}
+static void bcTlsSetResolve(void *c, BcDohTls *t, void *nova, const char *hp, unsigned long gen) {
+  if (curl_setopt_f) curl_setopt_f(c, OPT_RESOLVE, nova);
+  if (t) {
+    if (t->lista && slist_free) slist_free(t->lista);
+    t->lista = nova;
+    if (hp && hp[0]) snprintf(t->hostPorta, sizeof t->hostPorta, "%s", hp);
+    else t->hostPorta[0] = 0;
+    t->modoGen = gen;
+  } else if (nova && slist_free) {
+    slist_free(nova);
+  }
+}
 
 static int bcEhIpv4(const char *h) {
   int pontos = 0, dig = 0;
@@ -1362,7 +1412,7 @@ static int bcTerminaCom(const char *s, const char *suf) {
   size_t ls = strlen(s), lf = strlen(suf);
   return ls >= lf && !strcasecmp(s + ls - lf, suf);
 }
-static int bcPrecisaDoh(const char *url, char *hostOut, size_t hostCap, int *portaOut) {
+static int bcExtrairHostPorta(const char *url, char *hostOut, size_t hostCap, int *portaOut) {
   const char *p, *fim, *at = NULL, *q, *colon = NULL;
   int porta = 443;
   size_t n, i;
@@ -1391,6 +1441,13 @@ static int bcPrecisaDoh(const char *url, char *hostOut, size_t hostCap, int *por
   if (portaOut) *portaOut = porta;
   return 1;
 }
+static int bcPrecisaDoh(const char *url, char *hostOut, size_t hostCap, int *portaOut) {
+  if (!bcExtrairHostPorta(url, hostOut, hostCap, portaOut)) return 0;
+  // Sondas leves de conectividade nao devem travar esperando DoH.
+  if (!strcmp(hostOut, "connectivitycheck.gstatic.com") ||
+      !strcmp(hostOut, "clients3.google.com")) return 0;
+  return 1;
+}
 typedef struct { char buf[4096]; size_t n; } BcDohBuf;
 static size_t bcDohReceber(char *ptr, size_t size, size_t nmemb, void *ud) {
   BcDohBuf *b = (BcDohBuf *)ud;
@@ -1404,13 +1461,13 @@ static size_t bcDohReceber(char *ptr, size_t size, size_t nmemb, void *ud) {
   }
   return total;
 }
-static int bcDohExtrairIp(const char *json, char *ipOut, size_t ipCap) {
+static int bcDohExtrairIps(const char *json, char ipsOut[BC_DOH_MAX_IPS][48]) {
   const char *p = json;
+  int n = 0;
   if (!json) return 0;
-  // Procura registro A ("type":1) dentro de "Answer":[...] e extrai "data":"a.b.c.d"
   p = strstr(json, "\"Answer\"");
   if (!p) p = json;
-  while ((p = strstr(p, "\"data\"")) != NULL) {
+  while (n < BC_DOH_MAX_IPS && (p = strstr(p, "\"data\"")) != NULL) {
     const char *q = strchr(p + 6, ':');
     const char *a, *b;
     char cand[48];
@@ -1426,20 +1483,23 @@ static int bcDohExtrairIp(const char *json, char *ipOut, size_t ipCap) {
     if (len >= 7 && len < sizeof cand) {
       memcpy(cand, a, len); cand[len] = 0;
       if (bcEhIpv4(cand)) {
-        snprintf(ipOut, ipCap, "%s", cand);
-        return 1;
+        int i, dup = 0;
+        for (i = 0; i < n; i++) if (!strcmp(ipsOut[i], cand)) { dup = 1; break; }
+        if (!dup) snprintf(ipsOut[n++], 48, "%s", cand);
       }
     }
     p = b + 1;
   }
-  return 0;
+  return n;
 }
-static int bcDohConsultarIp(const char *host, int modo, char *ipOut, size_t ipCap) {
+static int bcDohConsultarIps(const char *host, int modo, char ipsOut[BC_DOH_MAX_IPS][48], int *redeFalhouOut) {
   void *dc = curl_init();
   void *hdrs = NULL;
   BcDohBuf buf;
   char dohUrl[256];
-  int ok = 0;
+  int n = 0, r;
+  long http = 0;
+  if (redeFalhouOut) *redeFalhouOut = 1;
   if (!dc) return 0;
   memset(&buf, 0, sizeof buf);
   if (modo == REDE_DNS_GOOGLE)
@@ -1449,8 +1509,8 @@ static int bcDohConsultarIp(const char *host, int modo, char *ipOut, size_t ipCa
   curl_setopt_f(dc, OPT_URL, dohUrl);
   curl_setopt_f(dc, OPT_WRITEFUNCTION, bcDohReceber);
   curl_setopt_f(dc, OPT_WRITEDATA, &buf);
-  curl_setopt_f(dc, OPT_TIMEOUT_MS, 2500L);
-  curl_setopt_f(dc, OPT_CONNECTTIMEOUT_MS, 1500L);
+  curl_setopt_f(dc, OPT_TIMEOUT_MS, 1500L);
+  curl_setopt_f(dc, OPT_CONNECTTIMEOUT_MS, 900L);
   curl_setopt_f(dc, OPT_NOSIGNAL, 1L);
   curl_setopt_f(dc, OPT_SSL_VERIFYPEER, 0L);
   curl_setopt_f(dc, OPT_SSL_VERIFYHOST, 0L);
@@ -1459,59 +1519,141 @@ static int bcDohConsultarIp(const char *host, int modo, char *ipOut, size_t ipCa
     hdrs = slist_append(hdrs, "Accept: application/dns-json");
     if (hdrs) curl_setopt_f(dc, OPT_HTTPHEADER, hdrs);
   }
-  if (curl_perform(dc) == 0 && buf.n > 0)
-    ok = bcDohExtrairIp(buf.buf, ipOut, ipCap);
+  r = curl_perform(dc);
+  if (r == 0 && curl_getinfo) curl_getinfo(dc, INFO_RESPONSE_CODE, &http);
+  if (r == 0 && (http == 200 || !curl_getinfo)) {
+    if (redeFalhouOut) *redeFalhouOut = 0;
+    if (buf.n > 0) n = bcDohExtrairIps(buf.buf, ipsOut);
+  }
   if (hdrs && slist_free) slist_free(hdrs);
   curl_cleanup(dc);
-  return ok;
+  return n;
 }
-static int bcDohResolver(const char *host, int modo, char *ipOut, size_t ipCap) {
+static int bcDohResolver(const char *host, int modo, char ipsOut[BC_DOH_MAX_IPS][48],
+                         int *nOut, int *idxOut, int *purgarOut) {
   unsigned long agora = redeAgoraMs();
-  int i, livre = -1, velho = 0, ok = 0;
-  ipOut[0] = 0;
+  int i, livre = -1, velho = 0, n = 0;
+  unsigned long modGen = __atomic_load_n(&bcDohModoGen, __ATOMIC_ACQUIRE);
+  *nOut = 0; *idxOut = 0; *purgarOut = 0;
   pthread_mutex_lock(&bcDohTrava);
-  if (bcDohPausaAteMs && agora < bcDohPausaAteMs) {
+  for (;;) {
+    int slotVoo = -1;
+    agora = redeAgoraMs();
+    if (bcDohPausaAteMs && agora < bcDohPausaAteMs) {
+      for (i = 0; i < BC_DOH_CACHE_N; i++) {
+        if (bcDohCache[i].host[0] && !strcmp(bcDohCache[i].host, host) && bcDohCache[i].precisaPurgar) {
+          bcDohCache[i].precisaPurgar = 0;
+          *purgarOut = 1;
+          break;
+        }
+      }
+      pthread_mutex_unlock(&bcDohTrava);
+      return 0;
+    }
+    livre = -1; velho = 0;
+    for (i = 0; i < BC_DOH_CACHE_N; i++) {
+      if (bcDohCache[i].host[0] && bcDohCache[i].modo == modo &&
+          !strcmp(bcDohCache[i].host, host)) {
+        if (bcDohCache[i].emVoo) { slotVoo = i; break; }
+        if (agora < bcDohCache[i].expMs) {
+          if (bcDohCache[i].precisaPurgar) { bcDohCache[i].precisaPurgar = 0; *purgarOut = 1; }
+          *nOut = bcDohCache[i].nIps;
+          *idxOut = bcDohCache[i].idx;
+          if (bcDohCache[i].nIps > 0)
+            memcpy(ipsOut, bcDohCache[i].ips, sizeof bcDohCache[i].ips);
+          pthread_mutex_unlock(&bcDohTrava);
+          return bcDohCache[i].nIps > 0;
+        }
+        livre = i;
+        break;
+      }
+      if (!bcDohCache[i].emVoo) {
+        if (!bcDohCache[i].host[0] && livre < 0) livre = i;
+        if (bcDohCache[i].expMs < bcDohCache[velho].expMs) velho = i;
+      }
+    }
+    if (slotVoo >= 0) {
+      struct timespec fim;
+      clock_gettime(CLOCK_REALTIME, &fim);
+      fim.tv_sec += 2;
+      fim.tv_nsec += 500000000L;
+      if (fim.tv_nsec >= 1000000000L) { fim.tv_sec++; fim.tv_nsec -= 1000000000L; }
+      if (pthread_cond_timedwait(&bcDohCond, &bcDohTrava, &fim) == ETIMEDOUT) {
+        pthread_mutex_unlock(&bcDohTrava);
+        return 0;
+      }
+      continue;
+    }
+    break;
+  }
+
+  if (!curl_init || !curl_setopt_f || !curl_perform || !curl_cleanup) {
     pthread_mutex_unlock(&bcDohTrava);
     return 0;
   }
+  if (livre < 0) livre = velho;
+  if (bcDohCache[livre].precisaPurgar) *purgarOut = 1;
+  snprintf(bcDohCache[livre].host, sizeof bcDohCache[livre].host, "%s", host);
+  bcDohCache[livre].modo = modo;
+  bcDohCache[livre].nIps = 0;
+  bcDohCache[livre].idx = 0;
+  bcDohCache[livre].precisaPurgar = 0;
+  bcDohCache[livre].modoGen = modGen;
+  bcDohCache[livre].emVoo = 1;
+  pthread_mutex_unlock(&bcDohTrava);
+
+  {
+    char novos[BC_DOH_MAX_IPS][48];
+    int redeFalhou = 0;
+    memset(novos, 0, sizeof novos);
+    n = bcDohConsultarIps(host, modo, novos, &redeFalhou);
+    if (n <= 0) {
+      int alt = (modo == REDE_DNS_GOOGLE) ? REDE_DNS_CLOUDFLARE : REDE_DNS_GOOGLE;
+      int redeFalhouAlt = 0;
+      n = bcDohConsultarIps(host, alt, novos, &redeFalhouAlt);
+      redeFalhou = redeFalhou && redeFalhouAlt;
+    }
+    agora = redeAgoraMs();
+    pthread_mutex_lock(&bcDohTrava);
+    bcDohCache[livre].emVoo = 0;
+    if (n <= 0) {
+      // So pausa DoH globalmente quando ambos servidores falharem no transporte/HTTP (nunca por NXDOMAIN).
+      if (redeFalhou && ++bcDohFalhasSeguidas >= 2)
+        bcDohPausaAteMs = agora + 180000UL;
+      else if (!redeFalhou)
+        bcDohFalhasSeguidas = 0;
+      bcDohCache[livre].nIps = 0;
+      bcDohCache[livre].idx = 0;
+      bcDohCache[livre].expMs = agora + 30000UL;
+      *purgarOut = 1;
+    } else {
+      bcDohFalhasSeguidas = 0;
+      bcDohPausaAteMs = 0;
+      memcpy(bcDohCache[livre].ips, novos, sizeof novos);
+      bcDohCache[livre].nIps = n;
+      bcDohCache[livre].idx = 0;
+      bcDohCache[livre].expMs = agora + 300000UL;
+      memcpy(ipsOut, novos, sizeof novos);
+      *nOut = n;
+      *idxOut = 0;
+      *purgarOut = 1; // substitui entrada antiga no dnsShare (-host:port)
+    }
+    pthread_cond_broadcast(&bcDohCond);
+    pthread_mutex_unlock(&bcDohTrava);
+  }
+  return n > 0;
+}
+static int bcDohConsomePurga(const char *host) {
+  int i, purgar = 0;
+  pthread_mutex_lock(&bcDohTrava);
   for (i = 0; i < BC_DOH_CACHE_N; i++) {
-    if (bcDohCache[i].host[0] && bcDohCache[i].modo == modo &&
-        !strcmp(bcDohCache[i].host, host) && agora < bcDohCache[i].expMs) {
-      snprintf(ipOut, ipCap, "%s", bcDohCache[i].ip);
-      pthread_mutex_unlock(&bcDohTrava);
-      return ipOut[0] != 0;
+    if (bcDohCache[i].host[0] && !strcmp(bcDohCache[i].host, host) && bcDohCache[i].precisaPurgar) {
+      bcDohCache[i].precisaPurgar = 0;
+      purgar = 1;
     }
   }
   pthread_mutex_unlock(&bcDohTrava);
-
-  if (!curl_init || !curl_setopt_f || !curl_perform || !curl_cleanup) return 0;
-  ok = bcDohConsultarIp(host, modo, ipOut, ipCap);
-  // Fallback automatico entre Cloudflare (1.1.1.1) e Google (8.8.8.8):
-  // se um deles falhar ou estiver bloqueado na rede/TV Box, tenta o outro;
-  // se ambos falharem, ativa pausa global de 3 min e cai no DNS da TV sem
-  // desperdiçar 3 s em cada novo host (evita falso "Sem internet" no Tizen 4/5).
-  if (!ok) {
-    int alt = (modo == REDE_DNS_GOOGLE) ? REDE_DNS_CLOUDFLARE : REDE_DNS_GOOGLE;
-    ok = bcDohConsultarIp(host, alt, ipOut, ipCap);
-  }
-
-  agora = redeAgoraMs();
-  pthread_mutex_lock(&bcDohTrava);
-  if (!ok) bcDohPausaAteMs = agora + 180000UL;
-  else bcDohPausaAteMs = 0;
-  for (i = 0; i < BC_DOH_CACHE_N; i++) {
-    if (bcDohCache[i].host[0] && bcDohCache[i].modo == modo &&
-        !strcmp(bcDohCache[i].host, host)) { livre = i; break; }
-    if (!bcDohCache[i].host[0] && livre < 0) livre = i;
-    if (bcDohCache[i].expMs < bcDohCache[velho].expMs) velho = i;
-  }
-  if (livre < 0) livre = velho;
-  snprintf(bcDohCache[livre].host, sizeof bcDohCache[livre].host, "%s", host);
-  snprintf(bcDohCache[livre].ip, sizeof bcDohCache[livre].ip, "%s", ok ? ipOut : "");
-  bcDohCache[livre].modo = modo;
-  bcDohCache[livre].expMs = agora + (ok ? 300000UL : 30000UL);
-  pthread_mutex_unlock(&bcDohTrava);
-  return ok;
+  return purgar;
 }
 static void bcDohInvalidarUrl(const char *url) {
   char host[128];
@@ -1522,41 +1664,133 @@ static void bcDohInvalidarUrl(const char *url) {
   pthread_mutex_lock(&bcDohTrava);
   for (i = 0; i < BC_DOH_CACHE_N; i++) {
     if (bcDohCache[i].host[0] && !strcmp(bcDohCache[i].host, host)) {
-      bcDohCache[i].expMs = ate;
-      bcDohCache[i].ip[0] = 0;
+      bcDohCache[i].precisaPurgar = 1;
+      if (bcDohCache[i].nIps > 1 && bcDohCache[i].idx + 1 < bcDohCache[i].nIps) {
+        bcDohCache[i].idx++;
+      } else {
+        bcDohCache[i].nIps = 0;
+        bcDohCache[i].idx = 0;
+        bcDohCache[i].bloqueadoAteMs = 0;
+        bcDohCache[i].expMs = ate;
+      }
     }
   }
   pthread_mutex_unlock(&bcDohTrava);
 }
+static int bcDohHostSobDemanda(const char *host) {
+  unsigned long agora = redeAgoraMs();
+  int i, sim = 0;
+  pthread_mutex_lock(&bcDohTrava);
+  for (i = 0; i < BC_DOH_CACHE_N; i++) {
+    if (bcDohCache[i].host[0] && !strcmp(bcDohCache[i].host, host)) {
+      if (bcDohCache[i].bloqueadoAteMs && agora < bcDohCache[i].bloqueadoAteMs) sim = 1;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&bcDohTrava);
+  return sim;
+}
+static int bcDohMarcarBloqueadoUrl(const char *url) {
+  char host[128];
+  unsigned long agora;
+  int i, livre = -1, velho = 0;
+  if (rede_dns_modo() == REDE_DNS_SISTEMA || !bcPrecisaDoh(url, host, sizeof host, NULL)) return 0;
+  agora = redeAgoraMs();
+  pthread_mutex_lock(&bcDohTrava);
+  if (bcDohPausaAteMs && agora < bcDohPausaAteMs) { pthread_mutex_unlock(&bcDohTrava); return 0; }
+  for (i = 0; i < BC_DOH_CACHE_N; i++) {
+    if (bcDohCache[i].host[0] && !strcmp(bcDohCache[i].host, host)) {
+      bcDohCache[i].bloqueadoAteMs = agora + 600000UL; // 10 min de DoH so para este host
+      pthread_mutex_unlock(&bcDohTrava);
+      return 1;
+    }
+    if (!bcDohCache[i].emVoo) {
+      if (!bcDohCache[i].host[0] && livre < 0) livre = i;
+      if (bcDohCache[i].expMs < bcDohCache[velho].expMs) velho = i;
+    }
+  }
+  if (livre < 0) livre = velho;
+  memset(&bcDohCache[livre], 0, sizeof bcDohCache[livre]);
+  snprintf(bcDohCache[livre].host, sizeof bcDohCache[livre].host, "%s", host);
+  bcDohCache[livre].modo = rede_dns_modo();
+  bcDohCache[livre].bloqueadoAteMs = agora + 600000UL;
+  pthread_mutex_unlock(&bcDohTrava);
+  return 1;
+}
 static void bcAplicarDoh(void *c, const char *url) {
   int modo = rede_dns_modo();
-  char host[128], ip[48], ent[200];
-  int porta = 443;
-  pthread_once(&bcDohListaUma, bcDohListaCriar);
-  if (modo == REDE_DNS_SISTEMA || !bcPrecisaDoh(url, host, sizeof host, &porta)) {
-    void *antiga = pthread_getspecific(bcDohListaChave);
-    curl_setopt_f(c, OPT_RESOLVE, (void *)NULL);
-    if (antiga) { pthread_setspecific(bcDohListaChave, NULL); if (slist_free) slist_free(antiga); }
+  unsigned long modGen = __atomic_load_n(&bcDohModoGen, __ATOMIC_ACQUIRE);
+  char host[128], ips[BC_DOH_MAX_IPS][48], hp[160], ent[360], rm[176];
+  int porta = 443, nIps = 0, idx = 0, purgar = 0;
+  BcDohTls *t = bcDohTls();
+  if (!slist_append || !slist_free) return;
+  if (modo == REDE_DNS_SISTEMA || !bcPrecisaDoh(url, host, sizeof host, &porta) ||
+      !bcDohHostSobDemanda(host)) {
+    void *nova = NULL;
+    char hpEx[128];
+    int ptEx = 443;
+    if (t && t->hostPorta[0]) {
+      snprintf(rm, sizeof rm, "-%s", t->hostPorta);
+      nova = slist_append(nova, rm);
+    }
+    if (bcExtrairHostPorta(url, hpEx, sizeof hpEx, &ptEx) &&
+        bcDohConsomePurga(hpEx)) {
+      snprintf(hp, sizeof hp, "%s:%d", hpEx, ptEx);
+      if (!t || strcmp(t->hostPorta, hp)) {
+        snprintf(rm, sizeof rm, "-%s", hp);
+        nova = slist_append(nova, rm);
+      }
+    }
+    if (nova || (t && (t->lista || t->hostPorta[0])))
+      bcTlsSetResolve(c, t, nova, NULL, modGen);
+    else if (t)
+      t->modoGen = modGen;
     return;
   }
+  snprintf(hp, sizeof hp, "%s:%d", host, porta);
   // Motor universal JSON DoH + CURLOPT_RESOLVE (Cloudflare 1.1.1.1 <-> Google 8.8.8.8
-  // -> fallback automatico para DNS do sistema): evita tanto o crash de CURLOPT_DOH_URL
-  // + dnsShare no Samsung Tizen 8/9 quanto o falso "Sem internet" em TVs/TV Boxes
-  // quando 1.1.1.1 falha sem fallback.
-  if (slist_append && slist_free && bcDohResolver(host, modo, ip, sizeof ip)) {
-    void *antiga, *nova = NULL;
-    antiga = pthread_getspecific(bcDohListaChave);
-    snprintf(ent, sizeof ent, "%s:%d:%s", host, porta, ip);
-    nova = slist_append(nova, ent);
-    if (nova) {
-      curl_setopt_f(c, OPT_RESOLVE, nova);
-      pthread_setspecific(bcDohListaChave, nova);
-      if (antiga) slist_free(antiga);
+  // -> fallback automatico para DNS do sistema): usa coalescing por host, multi-IP
+  // e purga explicita (-host:port) para nunca deixar IP morto preso no dnsShare.
+  if (bcDohResolver(host, modo, ips, &nIps, &idx, &purgar) && nIps > 0) {
+    void *nova = NULL;
+    if (t && t->hostPorta[0] && strcmp(t->hostPorta, hp)) {
+      snprintf(rm, sizeof rm, "-%s", t->hostPorta);
+      nova = slist_append(nova, rm);
     }
+    if (purgar || !t || strcmp(t->hostPorta, hp)) {
+      snprintf(rm, sizeof rm, "-%s", hp);
+      nova = slist_append(nova, rm);
+    }
+    if (curlVersionNum >= 0x073b00 && nIps > 1) {
+      int k, primeiro = 1;
+      size_t usado;
+      snprintf(ent, sizeof ent, "%s:", hp);
+      usado = strlen(ent);
+      for (k = 0; k < nIps; k++) {
+        const char *ip = ips[(idx + k) % nIps];
+        size_t lip = strlen(ip);
+        if (usado + lip + 2 >= sizeof ent) break;
+        if (!primeiro) ent[usado++] = ',';
+        memcpy(ent + usado, ip, lip);
+        usado += lip; ent[usado] = 0;
+        primeiro = 0;
+      }
+    } else {
+      snprintf(ent, sizeof ent, "%s:%s", hp, ips[idx]);
+    }
+    nova = slist_append(nova, ent);
+    bcTlsSetResolve(c, t, nova, nova ? hp : NULL, modGen);
   } else {
-    void *antiga = pthread_getspecific(bcDohListaChave);
-    curl_setopt_f(c, OPT_RESOLVE, (void *)NULL);
-    if (antiga) { pthread_setspecific(bcDohListaChave, NULL); if (slist_free) slist_free(antiga); }
+    void *nova = NULL;
+    if (t && t->hostPorta[0] && strcmp(t->hostPorta, hp)) {
+      snprintf(rm, sizeof rm, "-%s", t->hostPorta);
+      nova = slist_append(nova, rm);
+    }
+    if (purgar || (t && !strcmp(t->hostPorta, hp))) {
+      snprintf(rm, sizeof rm, "-%s", hp);
+      nova = slist_append(nova, rm);
+    }
+    bcTlsSetResolve(c, t, nova, NULL, modGen);
   }
 }
 
@@ -1667,22 +1901,35 @@ static int tmdbFallback(void *c, int r, const char *pedido) {
   free(alias);
   return r;
 }
-static int performTmdb(void *c, const char *url) {
+static int bcDohFalhaTransporte(int r) {
+  return r == 6 || r == 7 || r == 28 || r == 35 || r == 52 || r == 55 || r == 56;
+}
+static int bcPerformComDoh(void *c, const char *url, int permitirRetry) {
   int r = curl_perform(c);
-  // Se o pedido falhou na conexao/timeout usando IP vindo do DoH (OPT_RESOLVE),
-  // invalida o cache daquele host e tenta uma vez pelo DNS do sistema da TV.
-  if ((r == 6 || r == 7 || r == 28) && !redeCancelouLocal && curl_setopt_f) {
-    pthread_once(&bcDohListaUma, bcDohListaCriar);
-    void *antiga = pthread_getspecific(bcDohListaChave);
-    if (antiga) {
+  // Se o pedido falhou na conexao/TLS/timeout:
+  // - Se estava usando IP do DoH (OPT_RESOLVE), rotaciona IP ou purga (-host:port) para o DNS do sistema.
+  // - DoH sob demanda: se falhou no DNS do sistema (6/7/35), ativa DoH so para este host e tenta uma vez.
+  if (bcDohFalhaTransporte(r) && !redeCancelouLocal && curl_setopt_f) {
+    BcDohTls *t = bcDohTls();
+    if (t && t->hostPorta[0]) {
       bcDohInvalidarUrl(url);
-      curl_setopt_f(c, OPT_RESOLVE, (void *)NULL);
-      pthread_setspecific(bcDohListaChave, NULL);
-      if (slist_free) slist_free(antiga);
-      r = curl_perform(c);
+      if (permitirRetry) {
+        bcAplicarDoh(c, url);
+        r = curl_perform(c);
+      } else {
+        curl_setopt_f(c, OPT_RESOLVE, (void *)NULL);
+      }
+    } else if ((r == 6 || r == 7 || r == 35) && bcDohMarcarBloqueadoUrl(url)) {
+      if (permitirRetry) {
+        bcAplicarDoh(c, url);
+        r = curl_perform(c);
+      }
     }
   }
   return tmdbFallback(c, r, url);
+}
+static int performTmdb(void *c, const char *url) {
+  return bcPerformComDoh(c, url, 1);
 }
 
 static int retrySegundos(const char *s, size_t n) {
@@ -1941,8 +2188,19 @@ static void soltarHandleDesde(void *c, int r, const char *url, unsigned primeira
       curl_getinfo(c, INFO_TEMPO_TLS, &tls); curl_getinfo(c, INFO_TEMPO_TOTAL, &tot);
       curl_getinfo(c, INFO_RESPONSE_CODE, &http); curl_getinfo(c, INFO_NUM_CONNECTS, &novas);
       hostDaUrl(url, h, sizeof h);
-      printf("[rede] tempo #%d %s curl=%d http=%ld dns=%.0f tcp=%.0f tls=%.0f total=%.0f ms conexoes_novas=%ld\n",
-             n, h[0] ? h : "?", r, http, dns * 1000, tcp * 1000, tls * 1000, tot * 1000, novas);
+      if (r != 0 && redeErroBuf[0]) {
+        char eb[128];
+        snprintf(eb, sizeof eb, "%s", redeErroBuf);
+        char *corte = strstr(eb, "/bc_");
+        if (corte) *corte = 0;
+        corte = strchr(eb, '?');
+        if (corte) *corte = 0;
+        printf("[rede] tempo #%d %s curl=%d http=%ld dns=%.0f tcp=%.0f tls=%.0f total=%.0f ms conexoes_novas=%ld err=\"%s\"\n",
+               n, h[0] ? h : "?", r, http, dns * 1000, tcp * 1000, tls * 1000, tot * 1000, novas, eb);
+      } else {
+        printf("[rede] tempo #%d %s curl=%d http=%ld dns=%.0f tcp=%.0f tls=%.0f total=%.0f ms conexoes_novas=%ld\n",
+               n, h[0] ? h : "?", r, http, dns * 1000, tcp * 1000, tls * 1000, tot * 1000, novas);
+      }
       fflush(stdout);
     }
   }
@@ -2073,12 +2331,10 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
                                   const char *const *cab, int *status,
                                   char *etag, unsigned tamEtag, int *retry);
 
-// Onde o ETag da resposta e anotado, quando alguem o pediu.
-typedef struct { char *dst; unsigned tam; int *retry; } CacaCab;
+// Onde o ETag, Retry-After e Date da resposta sao anotados.
+typedef struct { char *dst; unsigned tam; int *retry; const char *url; } CacaCab;
 
-// A libcurl entrega UMA linha de cabecalho por chamada, com o CRLF no fim. So
-// o ETag interessa; devolver menos bytes do que recebeu abortaria a
-// transferencia, entao o retorno e sempre o tamanho inteiro.
+// A libcurl entrega UMA linha de cabecalho por chamada, com o CRLF no fim.
 static size_t receberCab(void *dados, size_t tam, size_t qtd, void *u) {
   CacaCab *c = (CacaCab *)u;
   const char *s = (const char *)dados;
@@ -2086,6 +2342,9 @@ static size_t receberCab(void *dados, size_t tam, size_t qtd, void *u) {
   if (bytes >= 5 && !strncasecmp(s, "HTTP/", 5)) {
     if (c && c->retry) *c->retry = 0;
     if (c && c->dst && c->tam) c->dst[0] = 0;
+  }
+  if (c && c->url && bytes > 5 && !strncasecmp(s, "date:", 5)) {
+    bc_relogio_observar_date(c->url, NV_BESTCINE_URL, s + 5, bytes - 5, (long long)time(NULL));
   }
   if (c && c->retry && bytes > 12 && !strncasecmp(s, "retry-after:", 12)) {
     *c->retry = retrySegundos(s + 12, bytes - 12);
@@ -2620,34 +2879,68 @@ static char *trechoUmaVez(const char *url, int segundos, long long ini, long lon
   return r;
 }
 
+static char *bcExecutarGetStUmaVez(const char *url, int segundos, const char *const *cab,
+                                    long *tam, int *stOut, int tentarAndroid) {
+  const char *bcOut[32]; char hC[80], hT[48], hS[96];
+  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hT, hS);
+#ifdef NV_ANDROID
+  if (tentarAndroid) {
+    char *r;
+    int st = 0;
+    if (!url || !*url) { if (stOut) *stOut = 0; return NULL; }
+    if (androidPrimeiro()) {
+      r = viaAndroid("GET", url, segundos, c, NULL, &st, tam, NULL, "libcurl fora");
+      if (stOut) *stOut = st;
+      return r;
+    }
+    redeCurlLocal = 0;
+    r = rede_baixar_interno2(url, segundos, tam, c, &st, NULL, 0);
+    if (!r && st == 0) r = androidDepois("GET", url, segundos, c, NULL, &st, NULL);
+    if (stOut) *stOut = st;
+    return r;
+  }
+#else
+  (void)tentarAndroid;
+#endif
+  return rede_baixar_interno2(url, segundos, tam, c, stOut, NULL, 0);
+}
+
+static char *bcBaixarComRelogio(const char *url, int segundos, const char *const *cab,
+                                long *tam, int *status, int tentarAndroid) {
+  if (!bc_relogio_url_assinada(url)) {
+    return bcExecutarGetStUmaVez(url, segundos, cab, tam, status, tentarAndroid);
+  }
+  long long offAntes = bc_relogio_offset_s();
+  int st = 0;
+  char *r = bcExecutarGetStUmaVez(url, segundos, cab, tam, &st, tentarAndroid);
+  if (st == 403 && bc_relogio_offset_s() != offAntes) {
+    free(r);
+    if (tam) *tam = 0;
+    st = 0;
+    r = bcExecutarGetStUmaVez(url, segundos, cab, tam, &st, tentarAndroid);
+  }
+  if (status) {
+    *status = st;
+    return r;
+  }
+  if (st >= 400) {
+    char seg[120];
+    free(r);
+    if (tam) *tam = 0;
+    printf("[rede] HTTP %d em %s\n", st, rede_url_publica(url, seg, sizeof seg));
+    fflush(stdout);
+    return NULL;
+  }
+  return r;
+}
+
 char *rede_baixar_com(const char *url, int segundos, const char *const *cab) {
-  return rede_baixar_interno(url, segundos, NULL, cab);
+  return bcBaixarComRelogio(url, segundos, cab, NULL, NULL, 0);
 }
 
 char *rede_baixar_st(const char *url, int segundos, const char *const *cab,
                      int *status) {
-  const char *bcOut[32]; char hC[80], hT[48], hS[96];
-  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hT, hS);
-#ifdef NV_ANDROID
-  char *r;
-  int st = 0;
-  if (!url || !*url) { if (status) *status = 0; return NULL; }
-  if (androidPrimeiro()) {   // st local: com status NULL o 4xx tambem volta com corpo, como no curl
-    r = viaAndroid("GET", url, segundos, c, NULL, &st, NULL, NULL, "libcurl fora");
-    if (status) *status = st;
-    return r;
-  }
-  redeCurlLocal = 0;
-  r = rede_baixar_interno2(url, segundos, NULL, c, &st, NULL, 0);
-  if (status) *status = st;
-  if (!r && st == 0) {
-    r = androidDepois("GET", url, segundos, c, NULL, &st, NULL);
-    if (status) *status = st;
-  }
-  return r;
-#else
-  return rede_baixar_interno2(url, segundos, NULL, c, status, NULL, 0);
-#endif
+  return bcBaixarComRelogio(url, segundos, cab, NULL, status, 1);
 }
 char *rede_baixar_st_retry(const char *url, int segundos, const char *const *cab,
                            int *status, int *retryAfter) {
@@ -2661,9 +2954,7 @@ char *rede_baixar_etag(const char *url, int segundos, const char *const *cab,
 
 static char *rede_baixar_interno(const char *url, int segundos, long *tam,
                                  const char *const *cab) {
-  const char *bcOut[32]; char hC[80], hT[48], hS[96];
-  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hT, hS);
-  return rede_baixar_interno2(url, segundos, tam, c, NULL, NULL, 0);
+  return bcBaixarComRelogio(url, segundos, cab, tam, NULL, 0);
 }
 
 // SEGUNDA TENTATIVA EM CONEXAO NOVA (24/09/2026), so para falha de TRANSPORTE
@@ -2705,6 +2996,7 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
   caca.dst = (etag && tamEtag > 1) ? etag : NULL;
   caca.tam = tamEtag;
   caca.retry = retry;
+  caca.url = bc_relogio_origem_confiavel(url, NV_BESTCINE_URL) ? url : NULL;
   if (retry) *retry = 0;
   if (etag && tamEtag) etag[0] = 0;
   if (status) *status = 0;
@@ -2729,7 +3021,7 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
     // curl_easy_reset limpa as opcoes entre pedidos, entao deixar o recebedor
     // instalado aqui nao respinga no pedido seguinte do mesmo fio — mas tambem
     // nao ha por que pagar uma chamada por cabecalho em todo download de imagem.
-    if (caca.dst || caca.retry) {
+    if (caca.dst || caca.retry || caca.url) {
       curl_setopt(c, OPT_HEADERFUNCTION, receberCab);
       curl_setopt(c, OPT_HEADERDATA, &caca);
     }
@@ -2765,17 +3057,16 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
       if (curl_getinfo) curl_getinfo(c, INFO_NUM_CONNECTS, &novas);
       reusada = novas == 0; }
     gasto = redeAgoraMs() - inicio;
-    // Se a conexao falhou usando IP obtido via DoH (OPT_RESOLVE), pausa o DoH
-    // para este host por 2 min para a tentativa seguinte usar o DNS da TV.
+    // Se a conexao falhou usando IP obtido via DoH (OPT_RESOLVE), rotaciona IP ou
+    // purga (-host:port) do dnsShare para a tentativa seguinte usar outro IP ou DNS do sistema.
+    // DoH sob demanda: se falhou sem DoH no DNS do sistema (6/7/35), ativa DoH so para este host.
     { int dohFalhou = 0;
-      if (tentativa == 0 && (r == 6 || r == 7 || r == 28) && !redeCancelouLocal) {
-        pthread_once(&bcDohListaUma, bcDohListaCriar);
-        void *antiga = pthread_getspecific(bcDohListaChave);
-        if (antiga) {
+      if (tentativa == 0 && bcDohFalhaTransporte(r) && !redeCancelouLocal) {
+        BcDohTls *t = bcDohTls();
+        if (t && t->hostPorta[0]) {
           bcDohInvalidarUrl(url);
-          curl_setopt_f(c, OPT_RESOLVE, (void *)NULL);
-          pthread_setspecific(bcDohListaChave, NULL);
-          if (slist_free) slist_free(antiga);
+          dohFalhou = 1;
+        } else if ((r == 6 || r == 7 || r == 35) && bcDohMarcarBloqueadoUrl(url)) {
           dohFalhou = 1;
         }
       }
@@ -3424,7 +3715,7 @@ int rede_medir_vazao(const char *url, const char *const *cab, int segundos,
     for (k = 0; cab[k]; k++) lista = slist_append(lista, cab[k]);
     if (lista) curl_setopt(c, OPT_HTTPHEADER, lista);
   }
-  r = performTmdb(c, url);
+  r = bcPerformComDoh(c, url, 0);
   { long http = 0;
     if (curl_getinfo) curl_getinfo(c, INFO_RESPONSE_CODE, &http);
     if (http > 0) ct.status = (int)http; }
@@ -3776,7 +4067,7 @@ char *rede_baixar_trecho64_vigiado(const char *url, const char *headers,
     curl_setopt(c, OPT_NOPROGRESS, (long)0);
     list = downgraded ? NULL : dtsRangeHeaders(headers, public_only);
     if (list) curl_setopt(c, OPT_HTTPHEADER, list);
-    result = performTmdb(c, url);
+    result = bcPerformComDoh(c, current, 0);
     if (curl_getinfo) {
       curl_getinfo(c, INFO_RESPONSE_CODE, &http);
       /* CURLINFO_REDIRECT_URL resolves relative Location without following it. */
@@ -3939,7 +4230,7 @@ int rede_fluxo64(const char *url, const char *headers, int64_t start,
     curl_setopt(c, OPT_NOPROGRESS, (long)0);
     list = downgraded ? NULL : dtsRangeHeaders(headers, public_only);
     if (list) curl_setopt(c, OPT_HTTPHEADER, list);
-    result = performTmdb(c, url);
+    result = bcPerformComDoh(c, current, 0);
     if (curl_getinfo) {
       curl_getinfo(c, INFO_RESPONSE_CODE, &http);
       curl_getinfo(c, 1048607, &next);

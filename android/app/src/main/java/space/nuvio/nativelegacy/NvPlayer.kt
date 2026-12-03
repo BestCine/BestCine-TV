@@ -1264,8 +1264,10 @@ object NvPlayer {
         else Triple(50_000, 50_000, autoBytes)
         val r = RecursosPlayer(CargaPlayer(minMs, maxMs, bytes, preparando), maxMs, if (preparando) idiomaAudio else "")
         try {
+            val parsedUrl = Uri.parse(url)
+            val loopback = ParaleloDataSource.isLoopbackUri(parsedUrl)
             val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+                .setConnectTimeoutMs(15000).setReadTimeoutMs(if (loopback) 65000 else 20000)
             val props = HashMap<String, String>()
             var ua: String? = null
             for (linha in cabecalhos.split('\n')) {

@@ -131,10 +131,16 @@ class ParaleloDataSource(
         // Menor pedaco do FIM DO ARQUIVO (ver `cauda` em abrir).
         private const val PEDACO_CAUDA_MIN = 128 shl 10
 
-        // Manifesto e segmento de streaming adaptativo: conexao unica.
+        fun isLoopbackUri(uri: Uri?): Boolean {
+            val h = (uri?.host ?: "").lowercase()
+            return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]"
+        }
+
+        // Manifesto, segmento de streaming adaptativo e loopback P2P local: conexao unica.
         fun serve(uri: Uri): Boolean {
             val s = uri.scheme ?: return false
             if (!s.equals("http", true) && !s.equals("https", true)) return false
+            if (isLoopbackUri(uri)) return false
             val p = (uri.path ?: "").lowercase()
             return !(p.endsWith(".m3u8") || p.endsWith(".mpd") || p.endsWith(".ts") ||
                 p.endsWith(".m4s") || p.endsWith(".aac") || p.endsWith(".vtt") ||

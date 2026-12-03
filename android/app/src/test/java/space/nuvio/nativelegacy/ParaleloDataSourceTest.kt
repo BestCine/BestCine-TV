@@ -556,4 +556,11 @@ class ParaleloDataSourceTest {
         t.join(200)
         assertFalse(t.isAlive)
     }
+
+    @Test fun loopbackP2pFicaForaDoParaleloECache() {
+        assertFalse(ParaleloDataSource.serve(android.net.Uri.parse("http://127.0.0.1:49152/stream/0")))
+        assertFalse(ParaleloDataSource.serve(android.net.Uri.parse("http://localhost:49152/video.mkv")))
+        assertFalse(ParaleloDataSource.serve(android.net.Uri.parse("http://[::1]:49152/video.mkv")))
+        assertTrue(ParaleloDataSource.serve(android.net.Uri.parse("https://example.invalid/video.mkv")))
+    }
 }
