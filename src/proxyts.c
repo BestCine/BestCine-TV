@@ -105,6 +105,15 @@ static void pxJuntar(const char *base, const char *rel, char *dst, size_t n) {
   snprintf(dst, n, "%.*s/%s", (int)barra, base, rel);
 }
 
+static int pxTemExtM3u(const char *b, long n) {
+  long i = 0;
+  if (!b || n < 7) return 0;
+  if (n >= 3 && (unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF)
+    i = 3;
+  while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n')) i++;
+  return (i + 7 <= n) && !strncmp(b + i, "#EXTM3U", 7);
+}
+
 // Parse a media/master playlist. Automatic uses the highest variant; an
 // explicit resolution uses the nearest height. Re-read settings on each open.
 static int pxLer(const char *texto, const char *base, PxLista *l) {
@@ -114,7 +123,7 @@ static int pxLer(const char *texto, const char *base, PxLista *l) {
   long banda = 0, melhorBanda = -1;
   memset(l, 0, sizeof *l);
   l->alvo = 6;
-  if (!texto || strncmp(texto, "#EXTM3U", 7)) return 0;
+  if (!texto || !pxTemExtM3u(texto, (long)strlen(texto))) return 0;
   while (p && *p) {
     size_t k = strcspn(p, "\r\n");
     char linha[1024];
@@ -671,13 +680,13 @@ static void *pxAtender(void *u) {
       snprintf(copia, sizeof copia, "%s", cabs);
       b = rede_baixar_bin_medido_controle(c->fonte, 8, pxVetor(copia, v), &ctl, &n, &md);
       st = md.status;
-      if (b && n >= 7 && !strncmp(b, "#EXTM3U", 7) && st >= 200 && st < 300) {
+      if (b && pxTemExtM3u(b, n) && st >= 200 && st < 300) {
         snprintf(copia, sizeof copia, "%s", cabs);
         if (!rede_url_final_cab(c->fonte, 8, pxVetor(copia, v), fin, sizeof fin, NULL)) fin[0] = 0;
       }
     } else
       b = rede_baixar_trecho_st(c->fonte, 8, 0, 65535, &n, &st, &er, fin, sizeof fin);
-    if (b && n >= 7 && !strncmp(b, "#EXTM3U", 7) && (!st || (st >= 200 && st < 300))) {
+    if (b && pxTemExtM3u(b, n) && (!st || (st >= 200 && st < 300))) {
       free(b);
       c->fluxo = pxFluxoPegar(c, fin[0] ? fin : c->fonte, cabs);
       if (c->fluxo) {

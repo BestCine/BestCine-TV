@@ -135,6 +135,7 @@ object NvPlayer {
     private var cabAtual = ""
     private var abriuEm = 0L
     private var retentou = false
+    private var forcarHlsAtual = false
     private var recuperacaoLive: LiveWindowRecovery? = null
     private var pronto = false
     private var duracaoEnviada = -1
@@ -1220,10 +1221,10 @@ object NvPlayer {
 
     // --- abrir / liberar ------------------------------------------------------
 
-    private fun itemMidia(url: String): MediaItem {
+    private fun itemMidia(url: String, forcarHls: Boolean = false): MediaItem {
         val baixa = url.lowercase()
         val item = MediaItem.Builder().setUri(url)
-        if (baixa.contains(".m3u8") || baixa.contains("m3u8?")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        if (forcarHls || baixa.contains(".m3u8") || baixa.contains("m3u8?")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         else if (baixa.contains(".mpd")) item.setMimeType(MimeTypes.APPLICATION_MPD)
         return item.build()
     }
@@ -1238,7 +1239,8 @@ object NvPlayer {
     // factory stay dormant until this same player becomes the active session.
     private fun criarPlayer(act: Activity, url: String, cabecalhos: String, preset: Int,
                             pedidoCache: Int, preparando: Boolean, geracao: Int, construir: Boolean = true,
-                            idiomaAudio: String = "", titulo: String = "", kbps: Int = kbpsDeclarado): RecursosPlayer {
+                            idiomaAudio: String = "", titulo: String = "", kbps: Int = kbpsDeclarado,
+                            forcarHls: Boolean = false): RecursosPlayer {
         // Em aparelho de pouca RAM (ActivityManager: isLowRamDevice,
         // memoryClass <= 128 MB ou totalMem <= 3 GiB; a TCL de 2,4 GB tem
         // memoryClass 192 e so cai pelo totalMem)
@@ -1287,7 +1289,7 @@ object NvPlayer {
                 if (checked.compareAndSet(false, true)) nativeLimitedStatus() else 0
             } else http
             val baixa = url.lowercase()
-            val adaptativo = baixa.contains(".m3u8") || baixa.contains("m3u8?") || baixa.contains(".mpd")
+            val adaptativo = forcarHls || baixa.contains(".m3u8") || baixa.contains("m3u8?") || baixa.contains(".mpd")
             // Cache off or not applicable for a VOD: whatever was kept is stale.
             if (pedidoCache <= 0 || limited) { r.cacheEstado = CacheSessao.DESLIGADO; if (titulo.isNotEmpty()) CacheMidia.descartar("setting off") }
             else if (adaptativo || !ParaleloDataSource.serve(Uri.parse(url))) {
@@ -1379,7 +1381,7 @@ object NvPlayer {
 
     private fun abrirMain(url: String, cabecalhos: String, reabrindo: Boolean,
                           inicioMs: Int, geracao: Int, pedido: Int, fracao: Int = 0, esperaInicio: Long = -1L,
-                          preparada: Preparo? = null) {
+                          preparada: Preparo? = null, forcarHls: Boolean = false) {
         if (pedido != pedidos.get()) {
             preparada?.recursos?.let { soltarRecursosPreparo(it) }
             return
@@ -1403,7 +1405,7 @@ object NvPlayer {
             val ms = SystemClock.elapsedRealtime() - espera
             if (liberacoesEmCurso.get() > 0 && (limitedNext || limitedSession || ms < 3000)) {
                 principal.postDelayed({
-                    abrirMain(url, cabecalhos, reabrindo, inicioMs, geracao, pedido, fracao, espera, preparada)
+                    abrirMain(url, cabecalhos, reabrindo, inicioMs, geracao, pedido, fracao, espera, preparada, forcarHls)
                 }, 25)
                 return
             }
@@ -1425,13 +1427,14 @@ object NvPlayer {
         fracaoAtual = if (inicioMs > 0) 0 else fracao
         fracaoPendente = 0
         abriuEm = SystemClock.elapsedRealtime()
+        forcarHlsAtual = forcarHls
         if (!reabrindo) retentou = false
         try {
             ParaleloDataSource.Estat.zerar()
             quadrosPerdidos = 0L; statsTiques = 0
             val titulo = tituloPedido
             tituloAberto = ""
-            val r = preparada?.recursos ?: criarPlayer(act, url, cabecalhos, bufferPreset, cacheMbPedido, false, geracao, titulo = titulo)
+            val r = preparada?.recursos ?: criarPlayer(act, url, cabecalhos, bufferPreset, cacheMbPedido, false, geracao, titulo = titulo, forcarHls = forcarHls)
             if (preparada != null) {
                 medidorToken = medidor.sessao(geracao)
                 r.promover(medidorToken)
@@ -1469,7 +1472,7 @@ object NvPlayer {
             aplicarEncaixe()
 
             if (preparada == null) {
-                val mediaItem = itemMidia(url)
+                val mediaItem = itemMidia(url, forcarHls)
                 var inicioAceito = false
                 if (inicioMs > 0) {
                     try {
@@ -2157,6 +2160,28 @@ object NvPlayer {
             val diagnostico = "${error.errorCodeName} (${error.errorCode}) renderer=$renderer erro=${camposErroCausa(error)} causa=$causa"
             Log.w(TAG, "[player] onPlayerError loadMs=${SystemClock.elapsedRealtime() - abriuEm} $diagnostico")
             try { nativeErroTexto(diagnostico) } catch (_: Throwable) {}
+            // Playlists HLS servidas como .txt ou sem extensão com Content-Type text/plain
+            // fazem o extrator padrão falhar; tenta abrir uma vez forçando MimeTypes.APPLICATION_M3U8.
+            val caminhoLimpo = urlAtual.substringBefore('?').substringBefore('#').lowercase()
+            val temExtVideoFixa = Regex("""\.(m3u8?|mpd|mp4|mkv|avi|mov|webm|flv|m4v|3gp)$""").containsMatchIn(caminhoLimpo)
+            val erroContainerDesconhecido = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                generateSequence(error.cause) { it.cause }.any { it is androidx.media3.exoplayer.source.UnrecognizedInputFormatException }
+            if (erroContainerDesconhecido && !forcarHlsAtual && !retentou &&
+                (urlAtual.startsWith("http://", true) || urlAtual.startsWith("https://", true)) &&
+                !temExtVideoFixa
+            ) {
+                retentou = true
+                val u = urlAtual
+                val c = cabAtual
+                val inicio = player?.currentPosition?.takeIf { it > 0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+                    ?: inicioAtualMs
+                val geracao = geracaoNative
+                val pedido = pedidoAtivo
+                val fracao = if (inicio > 0) 0 else fracaoAtual
+                Log.i(TAG, "[player] container não reconhecido; tentando reabrir como HLS: $u")
+                principal.post { if (atual(minha)) abrirMain(u, c, true, inicio, geracao, pedido, fracao, forcarHls = true) }
+                return
+            }
             // Decoder que falha nos primeiros 5 s: o recurso pode estar sendo
             // solto por outro app (ResourceConflict do Tizen); reabre uma vez.
             val cedo = SystemClock.elapsedRealtime() - abriuEm < RETRY_DECODER_MS
