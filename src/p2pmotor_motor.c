@@ -1,5 +1,7 @@
-// Fronteira com o nuvio-engine real (API C, NUVIO_ENGINE_API_VERSION 4: o 0.1.3
-// mais tools/p2p-motor/janela-334.patch, janela de streaming do #334).
+// Fronteira com o nuvio-engine real (API C, NUVIO_ENGINE_API_VERSION 3: 0.1.7
+// oficial com armazenamento por peca quando o FS da TV nao tem PUNCH_HOLE,
+// urgent-hedge e top-priority-first). No .tpk (dlopen), aceita tambem a API 4
+// legada (0.1.3 + janela-334) para nao quebrar auto-update de .tpk antigo.
 // So compila o motor com -DNV_P2P_MOTOR e as bibliotecas ligadas
 // (tools/p2p-motor/). Sem isso, p2pmotor_ops_reais() devolve NULL e o resto do
 // app ve "sem motor neste pacote".
@@ -88,11 +90,12 @@ static void carregar(void) {
   PEGA(create) PEGA(destroy) PEGA(add_torrent) PEGA(poll_event) PEGA(get_file_count)
   PEGA(get_file) PEGA(prepare_stream) PEGA(remove_torrent) PEGA(stop_stream) PEGA(get_stats)
 #undef PEGA
-  if (F.api_version() != NUVIO_ENGINE_API_VERSION) {
-    erroCarga = "libnuvio_engine.so has another API version";
-    printf("[p2p-motor] %s (%u)\n", erroCarga, F.api_version());
-    return;
-  }
+  { uint32_t api = F.api_version();
+    if (api != NUVIO_ENGINE_API_VERSION && api != 4U) {
+      erroCarga = "libnuvio_engine.so has another API version";
+      printf("[p2p-motor] %s (%u)\n", erroCarga, api);
+      return;
+    } }
   carregado = 1;
   printf("[p2p-motor] libnuvio_engine.so carregada de %s\n", pasta);
 }
@@ -130,11 +133,12 @@ static int criar(const P2pmConfig *c, void **m) {
   nuvio_engine_config k;
   nuvio_engine *e = NULL;
   nuvio_engine_status st;
+  uint32_t api = nuvio_engine_api_version();
   *m = NULL;
-  // Biblioteca de outra versao (a .so do .tpk e separada): recusa em vez de
-  // passar structs com tamanho errado.
-  if (nuvio_engine_api_version() != NUVIO_ENGINE_API_VERSION) {
-    printf("[p2p-motor] API do motor %u, esperada %u\n", nuvio_engine_api_version(),
+  // Biblioteca de outra versao (a .so do .tpk e separada): aceita 3 (0.1.7) e
+  // 4 (0.1.3 legada de auto-update sem reinstalar .tpk).
+  if (api != NUVIO_ENGINE_API_VERSION && api != 4U) {
+    printf("[p2p-motor] API do motor %u, esperada %u\n", api,
            NUVIO_ENGINE_API_VERSION);
     return -1;
   }
@@ -145,8 +149,25 @@ static int criar(const P2pmConfig *c, void **m) {
   k.disk_cache_capacity_bytes = c->disco;
   k.upload_mode = NUVIO_ENGINE_UPLOAD_LIMITED;
   k.upload_limit_bytes_per_second = c->upload_bps;
+  // O ciclo de vida do motor pertence ao player (vigiarMotorP2p em app.c).
+  // Desligar a expiracao por inatividade (padrao 30s) e a quiescencia (60s)
+  // evita que a rota /stream/<id> vire 404 enquanto a TV toca do buffer
+  // interno, esta em pausa longa ou durante uma reconexao do player.
+  k.stream_inactivity_timeout_milliseconds = 0;
+  k.warm_torrent_timeout_milliseconds = 0;
   k.torrent_profile = NUVIO_ENGINE_TORRENT_PROFILE_BALANCED;
-  k.streaming_window_bytes = c->janela;   // #334; 0 = arquivo inteiro, como antes
+  if (api == NUVIO_ENGINE_API_VERSION) {
+    // 0.1.7 escolhe automaticamente posix + PUNCH_HOLE ou piece-files (unlink)
+    // conforme supports_range_release(), respeitando disk_cache_capacity_bytes.
+    k.storage_mode = NUVIO_ENGINE_STORAGE_DISK;
+    k.memory_storage_capacity_bytes = 0;
+  } else {
+    // Compatibilidade com libnuvio_engine.so legada (API 4 = 0.1.3 + janela-334):
+    // storage_mode ocupa o mesmo slot de reserved_3 (0) e memory_storage_capacity_bytes
+    // ocupa o mesmo offset de streaming_window_bytes.
+    k.storage_mode = (nuvio_engine_storage_mode)0;
+    k.memory_storage_capacity_bytes = c->janela;
+  }
   st = nuvio_engine_create(&k, &e);
   if (st != NUVIO_ENGINE_STATUS_OK || !e) {
     printf("[p2p-motor] create: %s\n", nuvio_engine_status_message(st));
@@ -232,9 +253,9 @@ static int stats(void *m, P2pmStats *s) {
   s->baixando_bps = st.download_rate_bytes_per_second;
   s->baixado = st.total_payload_download_bytes;
   s->pares = st.connected_peers;
-  s->janela_apagado = st.window_freed_bytes;
-  s->janela_rebaixadas = st.window_refetched_pieces;
-  s->janela_sem_suporte = st.window_unsupported != 0;
+  s->janela_apagado = st.disk_cache_reclaimed_bytes;
+  s->janela_rebaixadas = st.disk_cache_evictions;
+  s->janela_sem_suporte = 0;
   return 0;
 }
 

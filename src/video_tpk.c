@@ -145,6 +145,9 @@ static volatile int reconFaixasPend;
 static int reconBuscarMs = -1;
 // #412: relogio congelado com estado Playing, fora de pausa/buffer/seek.
 #define TPK_PRESO_MS 15000u
+// P2P local (127.0.0.1/stream/): oscilacoes de peers podem segurar um trecho
+// sem o player Samsung emitir BufferingProgressChanged < 100.
+#define TPK_PRESO_P2P_MS 45000u
 static Uint32 progressoEm;
 static double progressoPos;
 static int vigiaAtiva, pausaPedida;
@@ -1548,6 +1551,7 @@ static void recuperarPlayer(int alvoMs) {
 static void vigiarPlayer(double pos) {
   Uint32 agora = SDL_GetTicks(), lentaEm = atomic_load(&consultaLentaEm);
   int lenta = lentaEm && agora - lentaEm < TPK_LENTA_VALE_MS;
+  unsigned limiteMs = (!lenta && nv_recon_url_p2p(urlAtual)) ? TPK_PRESO_P2P_MS : TPK_PRESO_MS;
   if (atomic_exchange(&vigiaReiniciar, 0)) vigiaAtiva = 0;
   if (!ativo || !reconPermitida || !pronto || ((!tocando || pausaPedida || bufferando) && !lenta) || terminou ||
       falhou || recon.pendente || reconBuscarMs >= 0) { vigiaAtiva = 0; return; }
@@ -1555,7 +1559,7 @@ static void vigiarPlayer(double pos) {
     if (vigiaAtiva && pos != progressoPos) atomic_store(&consultaLentaEm, 0);
     vigiaAtiva = 1; progressoPos = pos; progressoEm = agora; return;
   }
-  if (agora - progressoEm < TPK_PRESO_MS) return;
+  if (agora - progressoEm < limiteMs) return;
   printf("[video] tpk preso: relogio %.3fs sem andar ha %u ms; parar e recuperar\n",
          pos, (unsigned)(agora - progressoEm));
   fflush(stdout);

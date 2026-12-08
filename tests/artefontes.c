@@ -76,6 +76,23 @@ int main(int argc, char **argv) {
     OK(!af_tmdb_logo("{\"logos\":[{\"file_path\":\"/lko.png\",\"iso_639_1\":\"ko\"}]}", "ar", o, sizeof o, iso, sizeof iso),
        "idioma: so ko = nenhum logo"); }
 
+  // pt-BR vence pt-PT e pt sem regiao quando o idioma pedido inclui regiao.
+  { const char *pt = "{\"images\":{"
+                     "\"backdrops\":["
+                     "{\"file_path\":\"/fpt.jpg\",\"iso_639_1\":\"pt\",\"iso_3166_1\":\"PT\",\"vote_average\":9.0},"
+                     "{\"file_path\":\"/fbr.jpg\",\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"vote_average\":5.0}],"
+                     "\"logos\":["
+                     "{\"file_path\":\"/sozinho.png\",\"iso_639_1\":\"pt\",\"iso_3166_1\":\"PT\"},"
+                     "{\"file_path\":\"/pt-generico.png\",\"iso_639_1\":\"pt\",\"iso_3166_1\":null},"
+                     "{\"file_path\":\"/esqueceram.png\",\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\"}]}}";
+    char o[160], iso[8];
+    OK(af_tmdb_logo(pt, "pt-BR", o, sizeof o, iso, sizeof iso) && !strcmp(o, "/esqueceram.png") && !strcmp(iso, "pt"),
+       "regiao: logo pt-BR vence pt-PT e pt generico");
+    OK(af_tmdb_logo(pt, "pt-PT", o, sizeof o, iso, sizeof iso) && !strcmp(o, "/sozinho.png") && !strcmp(iso, "pt"),
+       "regiao: logo pt-PT vence quando o pedido e pt-PT");
+    OK(af_tmdb_fundo_padrao(pt, "pt-BR", "/ko.jpg", o, sizeof o) && !strcmp(o, "/fbr.jpg"),
+       "regiao: fundo pt-BR vence pt-PT mesmo com nota menor"); }
+
   // fanart.tv: sem idioma ("" ou "00") antes do com texto; mais likes.
   j = ler(dir, "fanart_movie_278.json");
   OK(af_fanart_fundo(j, 0, u, sizeof u) && strstr(u, "limpo-muitos.jpg"), "fanart filme: sem texto, mais likes");

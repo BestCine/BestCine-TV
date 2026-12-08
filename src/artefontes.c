@@ -95,26 +95,61 @@ static int linguaDe(const char *el, const char *fim, char *iso, size_t n) {
   return iso[0] != 0;
 }
 
+static void idiomaRegiao(const char *base, char lang[3], char reg[3]) {
+  lang[0] = reg[0] = 0;
+  if (!base || !base[0] || !base[1]) return;
+  lang[0] = (base[0] >= 'A' && base[0] <= 'Z') ? (char)(base[0] + ('a' - 'A')) : base[0];
+  lang[1] = (base[1] >= 'A' && base[1] <= 'Z') ? (char)(base[1] + ('a' - 'A')) : base[1];
+  lang[2] = 0;
+  if (base[2] == '-' && base[3] && base[4]) {
+    reg[0] = (base[3] >= 'a' && base[3] <= 'z') ? (char)(base[3] - ('a' - 'A')) : base[3];
+    reg[1] = (base[4] >= 'a' && base[4] <= 'z') ? (char)(base[4] - ('a' - 'A')) : base[4];
+    reg[2] = 0;
+  }
+}
+
+static int regiaoIgual(const char *a, const char *b) {
+  if (!a || !b || !a[0] || !b[0]) return 0;
+  for (int i = 0; i < 2; i++) {
+    char ca = (a[i] >= 'a' && a[i] <= 'z') ? (char)(a[i] - ('a' - 'A')) : a[i];
+    char cb = (b[i] >= 'a' && b[i] <= 'z') ? (char)(b[i] - ('a' - 'A')) : b[i];
+    if (!ca || ca != cb) return 0;
+  }
+  return a[2] == 0 && b[2] == 0;
+}
+
 int af_tmdb_fundo_padrao(const char *corpo, const char *base, const char *raiz,
                          char *out, size_t n) {
   const char *el;
-  char melhor[2][160] = { "", "" };
-  double nota[2] = { -1.0, -1.0 }, votos[2] = { -1.0, -1.0 };
+  char lang[3], reg[3];
+  char melhor[4][160] = { "", "", "", "" };
+  double nota[4] = { -1.0, -1.0, -1.0, -1.0 }, votos[4] = { -1.0, -1.0, -1.0, -1.0 };
   int temLista = 0;
   if (!out || !n) return 0;
   out[0] = 0;
   if (!corpo) return 0;
+  idiomaRegiao(base, lang, reg);
   for (el = js_array(corpo, NULL, "backdrops"); el; el = js_prox(js_fim(el))) {
     const char *fim = js_fim(el);
-    char caminho[160], iso[16];
+    char caminho[160], iso[16], pais[16] = "";
     int k;
     double nt, vt;
     temLista = 1;
     if (!js_texto(el, fim, "file_path", caminho, sizeof caminho) || caminho[0] != '/') continue;
-    if (!linguaDe(el, fim, iso, sizeof iso)) k = 1;
-    else if (base && base[0] && !strncmp(iso, base, 2) && !iso[2]) k = 0;
-    else continue;
-    if (raiz && !strcmp(caminho, raiz)) { snprintf(out, n, "%s", raiz); return 1; }
+    if (!linguaDe(el, fim, iso, sizeof iso)) {
+      k = 3;
+    } else if (lang[0] && !strncmp(iso, lang, 2) && !iso[2]) {
+      js_texto(el, fim, "iso_3166_1", pais, sizeof pais);
+      if (reg[0] && regiaoIgual(pais, reg)) k = 0;
+      else if (!pais[0]) k = 1;
+      else k = 2;
+    } else {
+      continue;
+    }
+    if (raiz && !strcmp(caminho, raiz) && (!reg[0] || k != 2)) {
+      snprintf(out, n, "%s", raiz);
+      return 1;
+    }
     nt = js_num(el, fim, "vote_average", 0.0);
     vt = js_num(el, fim, "vote_count", 0.0);
     if (nt > nota[k] || (nt == nota[k] && vt > votos[k])) {
@@ -124,37 +159,48 @@ int af_tmdb_fundo_padrao(const char *corpo, const char *base, const char *raiz,
   }
   // Sem a lista nao ha como julgar: fica o da raiz.
   if (!temLista) { if (raiz && raiz[0] == '/') { snprintf(out, n, "%s", raiz); return 1; } return 0; }
-  if (melhor[0][0]) { snprintf(out, n, "%s", melhor[0]); return 1; }
-  if (melhor[1][0]) { snprintf(out, n, "%s", melhor[1]); return 1; }
+  for (int k = 0; k < 4; k++) {
+    if (melhor[k][0]) { snprintf(out, n, "%s", melhor[k]); return 1; }
+  }
   return 0;
 }
 
 int af_tmdb_logo(const char *corpo, const char *base, char *fp, size_t n,
                  char *iso, size_t ni) {
   const char *el;
-  char achado[3][160] = { "", "", "" };
+  char lang[3], reg[3];
+  char achado[5][160] = { "", "", "", "", "" };
   int k;
   if (fp && n) fp[0] = 0;
   if (iso && ni) iso[0] = 0;
   if (!corpo || !fp || !n) return 0;
+  idiomaRegiao(base, lang, reg);
   for (el = js_array(corpo, NULL, "logos"); el; el = js_prox(js_fim(el))) {
     const char *fim = js_fim(el);
-    char caminho[160], l[16];
+    char caminho[160], l[16], pais[16] = "";
     size_t L;
     if (!js_texto(el, fim, "file_path", caminho, sizeof caminho) || caminho[0] != '/') continue;
     L = strlen(caminho);
     if (L > 4 && !strcmp(caminho + L - 4, ".svg")) continue;   // nao decodifica
-    if (!linguaDe(el, fim, l, sizeof l)) k = 2;
-    else if (base && base[0] && !strncmp(l, base, 2) && !l[2]) k = 0;
-    else if (!strcmp(l, "en")) k = 1;
-    else continue;
+    if (!linguaDe(el, fim, l, sizeof l)) {
+      k = 4;
+    } else if (lang[0] && !strncmp(l, lang, 2) && !l[2]) {
+      js_texto(el, fim, "iso_3166_1", pais, sizeof pais);
+      if (reg[0] && regiaoIgual(pais, reg)) k = 0;
+      else if (!pais[0]) k = 1;
+      else k = 2;
+    } else if (!strcmp(l, "en")) {
+      k = 3;
+    } else {
+      continue;
+    }
     // A lista vem da mais votada para a menos: a primeira de cada classe fica.
     if (!achado[k][0]) snprintf(achado[k], sizeof achado[k], "%s", caminho);
   }
-  for (k = 0; k < 3; k++)
+  for (k = 0; k < 5; k++)
     if (achado[k][0]) {
       snprintf(fp, n, "%s", achado[k]);
-      if (iso && ni) snprintf(iso, ni, "%s", k == 0 ? base : k == 1 ? "en" : "und");
+      if (iso && ni) snprintf(iso, ni, "%s", k <= 2 ? lang : k == 3 ? "en" : "und");
       return 1;
     }
   return 0;

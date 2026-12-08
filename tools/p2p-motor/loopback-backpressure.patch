@@ -1,0 +1,49 @@
+diff --git a/src/http/loopback_server.cpp b/src/http/loopback_server.cpp
+index ebca927..967130c 100644
+--- a/src/http/loopback_server.cpp
++++ b/src/http/loopback_server.cpp
+@@ -325,7 +325,8 @@ bool configure_client_socket(const NativeSocket socket) {
+ bool send_all(
+     const NativeSocket socket,
+     const std::span<const char> contents,
+-    const std::stop_token stop_token
++    const std::stop_token stop_token,
++    const bool tolerate_backpressure = false
+ ) {
+     std::size_t offset = 0;
+     while (offset < contents.size() && !stop_token.stop_requested()) {
+@@ -336,7 +337,13 @@ bool send_all(
+             static_cast<std::size_t>(std::numeric_limits<int>::max())
+         ));
+         const auto written = send(socket, contents.data() + offset, chunk, 0);
+-        if (written == SOCKET_ERROR || written == 0) {
++        if (written == SOCKET_ERROR) {
++            if (tolerate_backpressure && WSAGetLastError() == WSAETIMEDOUT) {
++                continue;
++            }
++            return false;
++        }
++        if (written == 0) {
+             return false;
+         }
+ #else
+@@ -351,7 +358,9 @@ bool send_all(
+         );
+         const auto written = send(socket, contents.data() + offset, chunk, flags);
+         if (written < 0) {
+-            if (errno == EINTR) {
++            if (errno == EINTR ||
++                (tolerate_backpressure &&
++                 (errno == EAGAIN || errno == EWOULDBLOCK))) {
+                 continue;
+             }
+             return false;
+@@ -638,7 +647,7 @@ struct LoopbackServer::Impl {
+             if (socket == invalid_socket) {
+                 return false;
+             }
+-            const auto sent = send_all(socket, data, request_token);
++            const auto sent = send_all(socket, data, request_token, true);
+             return sent;
+         };
+         const AtomicCounterGuard request_guard(active_requests);

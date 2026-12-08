@@ -562,11 +562,19 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
   // substitui o do catalogo, que e quase sempre o ingles do Cinemeta.
   if (ajustes_tmdb_basico() || ajustes_tmdb_arte()) {
     char incImg[96] = "";
-    if (ajustes_tmdb_arte())
-      // include_image_language aceita a lista; "%.2s" de "pt-BR" da "pt".
-      snprintf(incImg, sizeof incImg,
-               "&append_to_response=images%s&include_image_language=%.2s,null,en",
-               serie ? "" : ",keywords", desc_tmdb_idioma());
+    if (ajustes_tmdb_arte()) {
+      const char *idl = desc_tmdb_idioma();
+      // include_image_language: passa idioma base + regional (ex: "pt,pt-BR,null,en")
+      // para receber logos regionais (iso_3166_1 = "BR") alem dos genericos.
+      if (idl[0] && idl[1] && idl[2] == '-')
+        snprintf(incImg, sizeof incImg,
+                 "&append_to_response=images%s&include_image_language=%.2s,%s,null,en",
+                 serie ? "" : ",keywords", idl, idl);
+      else
+        snprintf(incImg, sizeof incImg,
+                 "&append_to_response=images%s&include_image_language=%.2s,null,en",
+                 serie ? "" : ",keywords", idl);
+    }
     else if (!serie) snprintf(incImg, sizeof incImg, "&append_to_response=keywords");
     snprintf(url, sizeof url, "%s/%s/%ld?api_key=%s&language=%s%s",
              TMDB, serie ? "tv" : "movie", idTmdb, chave, desc_tmdb_idioma(),
@@ -616,20 +624,20 @@ static void fotosDoElenco(CatItem *d, const char *imdbSerie, int serie, int mant
         const char *im = strstr(corpo, "\"images\"");
         const char *imObj = im ? strchr(im, '{') : NULL;
         const char *imFim = imObj ? js_fim(imObj) : NULL;
-        char base[3] = "", esc[160] = "", escIso[8] = "";
-        snprintf(base, sizeof base, "%.2s", desc_tmdb_idioma());
+        const char *idl = desc_tmdb_idioma();
+        char esc[160] = "", escIso[8] = "";
         if (imObj && imFim) {
           size_t tam = (size_t)(imFim - imObj) + 1;
           char *imCopia = (char *)malloc(tam + 1);
           if (imCopia) {
             memcpy(imCopia, imObj, tam); imCopia[tam] = 0;
-            af_tmdb_logo(imCopia, base, esc, sizeof esc, escIso, sizeof escIso);
+            af_tmdb_logo(imCopia, idl, esc, sizeof esc, escIso, sizeof escIso);
             // O FUNDO do TMDB tambem: o backdrop_path da raiz pode ter letreiro
             // em qualquer lingua (af_tmdb_fundo_padrao).
             if (d->backdropTmdb[0]) {
               const char *fp = strstr(d->backdropTmdb, "/t/p/w1280");
               char ok[160];
-              if (fp && af_tmdb_fundo_padrao(imCopia, base, fp + 10, ok, sizeof ok))
+              if (fp && af_tmdb_fundo_padrao(imCopia, idl, fp + 10, ok, sizeof ok))
                 snprintf(d->backdropTmdb, sizeof d->backdropTmdb,
                          "https://image.tmdb.org/t/p/w1280%s", ok);
               else if (fp) d->backdropTmdb[0] = 0;
@@ -7109,13 +7117,20 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
     if (p) idT = (long)js_num(p, js_fim(p), "id", 0.0); }
   free(c);
   if (idT <= 0) return 0;
-  { char incImg[80] = "";
-    if (querLogo)
-      snprintf(incImg, sizeof incImg,
-               "&append_to_response=images&include_image_language=%.2s",
-               desc_tmdb_idioma());
+  { char incImg[96] = "";
+    const char *idl = desc_tmdb_idioma();
+    if (querLogo) {
+      if (idl[0] && idl[1] && idl[2] == '-')
+        snprintf(incImg, sizeof incImg,
+                 "&append_to_response=images&include_image_language=%.2s,%s",
+                 idl, idl);
+      else
+        snprintf(incImg, sizeof incImg,
+                 "&append_to_response=images&include_image_language=%.2s",
+                 idl);
+    }
     snprintf(url, sizeof url, "%s/%s/%ld?api_key=%s&language=%s%s",
-             TMDB, serie ? "tv" : "movie", idT, chave, desc_tmdb_idioma(), incImg); }
+             TMDB, serie ? "tv" : "movie", idT, chave, idl, incImg); }
   c = rede_baixar(url, 8);
   if (!c) return 0;
   tit[0] = sin[0] = 0;
@@ -7128,16 +7143,35 @@ static int textoDoTmdb(const char *tipo, const char *id, char *tit, size_t nt,
     const char *imObj = im ? strchr(im, '{') : NULL;
     const char *imFim = imObj ? js_fim(imObj) : NULL;
     const char *p = (imObj && imFim) ? js_array(imObj, imFim, "logos") : NULL;
-    char base[3];
-    snprintf(base, sizeof base, "%.2s", desc_tmdb_idioma());
-    while (p && !logo[0]) {
+    const char *idl = desc_tmdb_idioma();
+    char base[3] = "", reg[3] = "";
+    char achado[3][160] = { "", "", "" };
+    snprintf(base, sizeof base, "%.2s", idl);
+    if (idl[0] && idl[1] && idl[2] == '-' && idl[3] && idl[4]) {
+      reg[0] = (idl[3] >= 'a' && idl[3] <= 'z') ? (char)(idl[3] - ('a' - 'A')) : idl[3];
+      reg[1] = (idl[4] >= 'a' && idl[4] <= 'z') ? (char)(idl[4] - ('a' - 'A')) : idl[4];
+      reg[2] = 0;
+    }
+    while (p) {
       const char *f = js_fim(p);
-      char iso[8] = "", fp[160] = "";
+      char iso[8] = "", pais[8] = "", fp[160] = "";
       js_texto(p, f, "iso_639_1", iso, sizeof iso);
+      js_texto(p, f, "iso_3166_1", pais, sizeof pais);
       js_texto(p, f, "file_path", fp, sizeof fp);
-      if (fp[0] == '/' && !ehSvg(fp) && !strcmp(iso, base))
-        snprintf(logo, nl, "https://image.tmdb.org/t/p/w500%s", fp);
+      if (fp[0] == '/' && !ehSvg(fp) && !strcmp(iso, base)) {
+        char p0 = (pais[0] >= 'a' && pais[0] <= 'z') ? (char)(pais[0] - ('a' - 'A')) : pais[0];
+        char p1 = (pais[1] >= 'a' && pais[1] <= 'z') ? (char)(pais[1] - ('a' - 'A')) : pais[1];
+        int bateReg = reg[0] && p0 == reg[0] && p1 == reg[1] && !pais[2];
+        int k = bateReg ? 0 : (!pais[0] ? 1 : 2);
+        if (!achado[k][0]) snprintf(achado[k], sizeof achado[k], "%s", fp);
+      }
       p = js_prox(f);
+    }
+    for (int k = 0; k < 3; k++) {
+      if (achado[k][0]) {
+        snprintf(logo, nl, "https://image.tmdb.org/t/p/w500%s", achado[k]);
+        break;
+      }
     }
   }
   free(c);

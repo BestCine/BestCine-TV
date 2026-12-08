@@ -836,8 +836,9 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
   }
   resp = rede_baixar(api, 8);
   if (!resp) return -2;
+  const char *idl = desc_tmdb_idioma();
   if (alt == 2) {
-    int ok = af_tmdb_logo(resp, base, valor, n, NULL, 0);
+    int ok = af_tmdb_logo(resp, idl, valor, n, NULL, 0);
     free(resp);
     return ok ? 1 : -1;
   }
@@ -849,7 +850,7 @@ static int consultarTmdb(ArfPedido *p, int alt, char *valor, size_t n) {
     // O PADRAO NO IDIOMA (af_tmdb_fundo_padrao): o backdrop_path que o TMDB
     // elege pode ter letreiro em qualquer lingua. Trocado, o "outro" e
     // recalculado para nao repetir a mesma foto.
-    if (af_tmdb_fundo_padrao(resp, base, padrao, valido, sizeof valido)) {
+    if (af_tmdb_fundo_padrao(resp, idl, padrao, valido, sizeof valido)) {
       if (strcmp(valido, padrao)) {
         char raiz[160];
         snprintf(padrao, sizeof padrao, "%s", valido);

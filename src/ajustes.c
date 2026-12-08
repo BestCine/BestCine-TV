@@ -4851,6 +4851,21 @@ static void fonteTextoAddonPadraoMigrar(int legado) {
   if (!mudou || gravar()) dados_gravar("fonte-texto-addon-1115.txt", "1\n");
 }
 
+// Migracao unica BestCine: ativa "Do addon" (1) em Ordem das fontes para quem ainda
+// usava o padrao antigo ("Por qualidade" = 0), respeitando a ordem enviada pelo addon
+// logo abaixo do destaque "Melhor para esta TV". Escolhas manuais futuras continuam respeitadas.
+static void fonteOrdemAddonPadraoMigrar(int legado) {
+  char *m = dados_ler("fonte-ordem-addon-1122.txt");
+  int mudou = 0;
+  if (m) { free(m); return; }
+  if (legado && valor[AJ_FONTE_ORDEM_ADDON] == 0) {
+    valor[AJ_FONTE_ORDEM_ADDON] = 1;
+    mudou = 1;
+    printf("[ajustes] BestCine: ordem das fontes -> Do addon\n");
+  }
+  if (!mudou || gravar()) dados_gravar("fonte-ordem-addon-1122.txt", "1\n");
+}
+
 // Migracao unica BestCine: ativa Portugues como idioma de audio padrao e liga a
 // preferencia de idioma na escolha automatica para instalacoes que ainda tinham
 // o padrao antigo (Original + Desligado). Quem escolheu Ingles ou outro idioma
@@ -4989,6 +5004,7 @@ void ajustes_dir(const char *dir) {
     p2pMotorPadraoMigrar(0);
 #endif
     fonteTextoAddonPadraoMigrar(0);
+    fonteOrdemAddonPadraoMigrar(0);
     audioPtPadraoMigrar(0);
     aplicarIdioma(AJ_AUD_LINGUA);
 #ifdef NV_TEX_MB_FIXO
@@ -5366,6 +5382,7 @@ void ajustes_dir(const char *dir) {
   p2pMotorPadraoMigrar(1);
 #endif
   fonteTextoAddonPadraoMigrar(1);
+  fonteOrdemAddonPadraoMigrar(1);
   audioPtPadraoMigrar(1);
   // O limite mora em fileiras.c; esta linha e so o espelho dele. Ler daqui em
   // vez de gravar evita a divergencia: o arquivo de ajustes nao guarda o
@@ -11777,6 +11794,86 @@ void ajustes_fontes_filtros_gravar(unsigned q, unsigned l, unsigned t, unsigned 
   f = fopen(cam, "w");
   if (!f) return;
   fprintf(f, "q=%u l=%u t=%u s=%u\n", q & 0xFu, l & 0x7u, t & 0x3u, s & 0xFu);
+  fclose(f);
+  dados_sincronizar_logo();
+}
+
+#define AJ_FLT_TITULOS_MAX 100
+typedef struct {
+  char id[64];
+  unsigned q, l, t, s;
+} AjFltTitulo;
+
+static int ajFltTitulosCarregar(AjFltTitulo *tab, int cap) {
+  char cam[1024], linha[160];
+  FILE *f;
+  int n = 0;
+  if (!tab || cap <= 0) return 0;
+  if (!dados_caminho(cam, sizeof cam, "fontes_filtros_titulos.txt")) return 0;
+  f = fopen(cam, "r");
+  if (!f) return 0;
+  while (fgets(linha, sizeof linha, f) && n < cap) {
+    char id[64];
+    unsigned vq = 0, vl = 0, vt = 0, vs = 0;
+    if (sscanf(linha, "%63[^\t\r\n]\t%u\t%u\t%u\t%u", id, &vq, &vl, &vt, &vs) == 5 && id[0]) {
+      vq &= 0xFu; vl &= 0x7u; vt &= 0x3u; vs &= 0xFu;
+      if (vq | vl | vt | vs) {
+        snprintf(tab[n].id, sizeof tab[n].id, "%s", id);
+        tab[n].q = vq; tab[n].l = vl; tab[n].t = vt; tab[n].s = vs;
+        n++;
+      }
+    }
+  }
+  fclose(f);
+  return n;
+}
+
+int ajustes_fontes_filtros_titulo_ler(const char *tituloId, unsigned *q, unsigned *l, unsigned *t, unsigned *s) {
+  AjFltTitulo tab[AJ_FLT_TITULOS_MAX];
+  int n;
+  if (q) *q = 0;
+  if (l) *l = 0;
+  if (t) *t = 0;
+  if (s) *s = 0;
+  if (!tituloId || !tituloId[0]) return 0;
+  n = ajFltTitulosCarregar(tab, AJ_FLT_TITULOS_MAX);
+  for (int i = 0; i < n; i++) {
+    if (!strcmp(tab[i].id, tituloId)) {
+      if (q) *q = tab[i].q;
+      if (l) *l = tab[i].l;
+      if (t) *t = tab[i].t;
+      if (s) *s = tab[i].s;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+void ajustes_fontes_filtros_titulo_gravar(const char *tituloId, unsigned q, unsigned l, unsigned t, unsigned s) {
+  AjFltTitulo tab[AJ_FLT_TITULOS_MAX + 1];
+  char cam[1024];
+  FILE *f;
+  int n, w = 0, ini = 0;
+  if (!tituloId || !tituloId[0]) return;
+  if (!dados_caminho(cam, sizeof cam, "fontes_filtros_titulos.txt")) return;
+  q &= 0xFu; l &= 0x7u; t &= 0x3u; s &= 0xFu;
+  n = ajFltTitulosCarregar(tab, AJ_FLT_TITULOS_MAX);
+  for (int i = 0; i < n; i++) {
+    if (!strcmp(tab[i].id, tituloId)) continue;
+    if (w != i) tab[w] = tab[i];
+    w++;
+  }
+  if (q | l | t | s) {
+    snprintf(tab[w].id, sizeof tab[w].id, "%s", tituloId);
+    tab[w].q = q; tab[w].l = l; tab[w].t = t; tab[w].s = s;
+    w++;
+  }
+  if (w > AJ_FLT_TITULOS_MAX) ini = w - AJ_FLT_TITULOS_MAX;
+  f = fopen(cam, "w");
+  if (!f) return;
+  for (int i = ini; i < w; i++) {
+    fprintf(f, "%s\t%u\t%u\t%u\t%u\n", tab[i].id, tab[i].q, tab[i].l, tab[i].t, tab[i].s);
+  }
   fclose(f);
   dados_sincronizar_logo();
 }

@@ -2060,8 +2060,10 @@ static void vigiarMotorP2p(void) {
     if (fioTorrentVivo) p2pmotor_cancelar();
     else p2pmotor_parar_fundo();
   }
-  // A vigia parou o motor com o filme tocando: dizer por que.
+  // A vigia parou o motor com o filme tocando: dizer por que e encerrar o
+  // pipeline do player para nao ficar 38 s tentando reconectar na porta morta.
   if ((m = p2pmotor_motivo_parada()) && player_aberto()) {
+    video_parar();
     if (m == P2P_ERR_RAM)
       player_erro_fonte_motivo(i18n("O P2P passou do limite de memória"),
           i18n("O vídeo parou para proteger o app. Abra Fontes para escolher outra opção."));

@@ -56,18 +56,25 @@ nv_p2p_resolver() {  # $1 = android | arm | tpk
   echo "  motor P2P: LIGADO ($d)" >&2
 }
 
-# Fonte do motor: o commit fixado do nuvio-engine + tools/p2p-motor/janela-334.patch
-# (#334, janela de streaming, API 4; vive aqui ate subir para o nuvio-engine).
-# Idempotente: patch ja aplicado = nada; outro estado = volta ao commit e aplica.
+# Fonte do motor: nuvio-engine 0.1.7 (371c9fa, com piece-files automatico
+# quando o sistema de arquivos da TV nao suporta FALLOC_FL_PUNCH_HOLE +
+# urgent-hedge + top-priority-first) + patches locais (backpressure no loopback
+# HTTP + compatibilidade ARMv7 glibc 2.12 no range_release.cpp).
+# Idempotente: patches ja aplicados = nada; outro estado = volta ao commit e aplica.
 # So mexe em src/ include/ tests/ cmake/ do clone (o build pode estar dentro dele).
-NV_P2P_COMMIT=02938d7
+NV_P2P_COMMIT=371c9fa
 nv_p2p_fonte() {  # $1 = clone do nuvio-engine
-  local p
-  p="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/janela-334.patch"
+  local dir p1 p2
+  dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  p1="$dir/loopback-backpressure.patch"
+  p2="$dir/range-release-armv7.patch"
+  git -C "$1" fetch -q origin "$NV_P2P_COMMIT" 2>/dev/null || git -C "$1" fetch -q origin 2>/dev/null || true
   git -C "$1" checkout -q "$NV_P2P_COMMIT"
-  if git -C "$1" apply -R --check "$p" 2>/dev/null; then return 0; fi
+  if git -C "$1" apply -R --check "$p1" 2>/dev/null &&
+     git -C "$1" apply -R --check "$p2" 2>/dev/null; then return 0; fi
   git -C "$1" reset -q --hard "$NV_P2P_COMMIT"
   git -C "$1" clean -fdq -- src include tests cmake
-  git -C "$1" apply "$p"
-  echo "  motor P2P: $NV_P2P_COMMIT + janela-334.patch" >&2
+  git -C "$1" apply "$p1"
+  git -C "$1" apply "$p2"
+  echo "  motor P2P: $NV_P2P_COMMIT (0.1.7) + loopback-backpressure.patch + range-release-armv7.patch" >&2
 }

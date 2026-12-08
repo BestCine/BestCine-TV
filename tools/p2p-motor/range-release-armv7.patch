@@ -1,0 +1,42 @@
+diff --git a/src/storage/range_release.cpp b/src/storage/range_release.cpp
+--- a/src/storage/range_release.cpp
++++ b/src/storage/range_release.cpp
+@@ -22,6 +22,12 @@
+ #include <sys/param.h>
+ #elif defined(__linux__)
+ #include <linux/falloc.h>
++#ifndef FALLOC_FL_KEEP_SIZE
++#define FALLOC_FL_KEEP_SIZE 0x01
++#endif
++#ifndef FALLOC_FL_PUNCH_HOLE
++#define FALLOC_FL_PUNCH_HOLE 0x02
++#endif
+ #endif
+ #endif
+ 
+@@ -103,7 +109,11 @@ class Descriptor {
+ public:
+     Descriptor(const std::filesystem::path& path, const int flags, const mode_t mode = 0) {
+         do {
++#if defined(__linux__) && !defined(__ANDROID__)
++            value_ = ::open64(path.c_str(), flags | O_CLOEXEC, mode);
++#else
+             value_ = ::open(path.c_str(), flags | O_CLOEXEC, mode);
++#endif
+         } while (value_ < 0 && errno == EINTR);
+     }
+ 
+@@ -288,8 +298,13 @@ std::uint64_t allocated_file_bytes(const std::filesystem::path& path) {
+         ? static_cast<std::uint64_t>(information.AllocationSize.QuadPart)
+         : 0;
+ #else
++#if defined(__linux__) && !defined(__ANDROID__)
++    struct stat64 information {};
++    if (::stat64(path.c_str(), &information) != 0 || information.st_blocks <= 0) {
++#else
+     struct stat information {};
+     if (::stat(path.c_str(), &information) != 0 || information.st_blocks <= 0) {
++#endif
+         return 0;
+     }
+     constexpr std::uint64_t stat_block_bytes = 512;

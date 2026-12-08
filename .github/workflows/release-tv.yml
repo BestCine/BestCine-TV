@@ -79,7 +79,7 @@ jobs:
             ${{ env.NUVIO_P2P_MOTOR }}/arm/build-arm/libnuvio_engine.a
             ${{ env.NUVIO_P2P_MOTOR }}/arm/build-arm/_deps/nuvio_libtorrent-build/libtorrent-rasterbar.a
             ${{ env.NUVIO_P2P_MOTOR }}/arm/nuvio-engine/include
-          key: webos-p2p-motor-${{ hashFiles('tools/p2p-motor/build-arm.sh', 'tools/p2p-motor/pasta.sh', 'tools/p2p-motor/janela-334.patch', 'tools/Dockerfile') }}
+          key: webos-p2p-motor-${{ hashFiles('tools/p2p-motor/build-arm.sh', 'tools/p2p-motor/pasta.sh', 'tools/p2p-motor/loopback-backpressure.patch', 'tools/p2p-motor/range-release-armv7.patch', 'tools/Dockerfile') }}
 
       - name: Compilar motor P2P nativo webOS (se nao estiver em cache)
         run: |
@@ -189,7 +189,7 @@ jobs:
           path: |
             ${{ env.NUVIO_P2P_MOTOR }}/tpk/libnuvio_engine.so
             ${{ env.NUVIO_P2P_MOTOR }}/tpk/include
-          key: tpk-p2p-motor-${{ hashFiles('tools/p2p-motor/build-tpk.sh', 'tools/p2p-motor/pasta.sh', 'tools/p2p-motor/janela-334.patch', 'tools/Dockerfile') }}
+          key: tpk-p2p-motor-${{ hashFiles('tools/p2p-motor/build-tpk.sh', 'tools/p2p-motor/pasta.sh', 'tools/p2p-motor/loopback-backpressure.patch', 'tools/p2p-motor/range-release-armv7.patch', 'tools/Dockerfile') }}
 
       - name: Compilar motor P2P nativo Tizen 6+ (se nao estiver em cache)
         run: |
@@ -435,7 +435,7 @@ jobs:
           path: |
             ${{ env.NUVIO_P2P_MOTOR }}/android/lib
             ${{ env.NUVIO_P2P_MOTOR }}/android/include
-          key: android-p2p-motor-${{ hashFiles('tools/p2p-motor/build-android.sh', 'tools/p2p-motor/pasta.sh', 'tools/p2p-motor/janela-334.patch') }}
+          key: android-p2p-motor-${{ hashFiles('tools/p2p-motor/build-android.sh', 'tools/p2p-motor/pasta.sh', 'tools/p2p-motor/loopback-backpressure.patch', 'tools/p2p-motor/range-release-armv7.patch') }}
 
       - name: Compilar motor P2P nativo Android (se nao estiver em cache)
         run: |

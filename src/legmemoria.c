@@ -112,8 +112,13 @@ void legmem_id_titulo(const char *id, char *dst, unsigned tam) {
   dst[0] = 0;
   if (!id) return;
   n = strlen(id);
-  // So o id do IMDb leva ":temporada:episodio"; um NOME pode ter ":" de verdade.
-  if (!strncmp(id, "tt", 2) && (c = strchr(id, ':')) != NULL) n = (size_t)(c - id);
+  // Remove ":temporada:episodio" de ids IMDb ("tt...") e TMDB ("tmdb:<id>:T:E");
+  // nomes livres podem ter ":" de verdade e sao preservados.
+  if (!strncmp(id, "tt", 2) && (c = strchr(id, ':')) != NULL) {
+    n = (size_t)(c - id);
+  } else if (!strncmp(id, "tmdb:", 5) && (c = strchr(id + 5, ':')) != NULL) {
+    n = (size_t)(c - id);
+  }
   if (n >= tam) n = tam - 1;
   memcpy(dst, id, n);
   dst[n] = 0;

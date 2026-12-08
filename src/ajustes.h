@@ -878,6 +878,8 @@ unsigned ajustes_bc_str_mascara(void);
 
 void ajustes_fontes_filtros_ler(unsigned *q, unsigned *l, unsigned *t, unsigned *s);
 void ajustes_fontes_filtros_gravar(unsigned q, unsigned l, unsigned t, unsigned s);
+int  ajustes_fontes_filtros_titulo_ler(const char *tituloId, unsigned *q, unsigned *l, unsigned *t, unsigned *s);
+void ajustes_fontes_filtros_titulo_gravar(const char *tituloId, unsigned q, unsigned l, unsigned t, unsigned s);
 
 #ifdef NV_SHOT_HOOKS
 int ajustes_shot_valor(const char *chave, int v);   // capturas: opcao pela chave

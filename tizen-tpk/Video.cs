@@ -140,7 +140,7 @@ namespace NuvioTpk
         FioVideo fio;
         readonly object trocaTrava = new object();
         Task<bool> liberacao = Task.FromResult(true);
-        internal int PrazoPararMs = 5000;
+        internal int PrazoPararMs = 8000;
         internal int PrazoBuscarMs = 15000;
 
         public Video(Func<Display> fazDisplay, Action<Action> principal, string dados, int telaW, int telaH)

@@ -264,6 +264,11 @@ static int bcJogoParseFnt(const char *html, BcJogo *out, int maxN) {
     j.inicioMs = tsSec * 1000LL;
 
     bcJogoAttr(p, artFim, "data-status", stBuf, sizeof stBuf);
+    if (strstr(stBuf, "postponed") || strstr(stBuf, "canceled") || strstr(stBuf, "cancelled") ||
+        strstr(stBuf, "adiado") || strstr(stBuf, "cancelado") || strstr(stBuf, "suspenso")) {
+      p = artFim;
+      continue;
+    }
     if (!strcmp(stBuf, "live")) j.estado = BC_JOGO_VIVO;
     else if (!strcmp(stBuf, "final") || !strcmp(stBuf, "finished") || !strcmp(stBuf, "ft")) j.estado = BC_JOGO_FIM;
     else j.estado = BC_JOGO_BREVE;
@@ -399,49 +404,18 @@ static int bcJogoParseFnt(const char *html, BcJogo *out, int maxN) {
 }
 
 static int bcJogoEhHojeOuVivoBrt(long long ms, int estado, time_t agora) {
-  long long sec;
-  long long dEv, dAg;
-  if (estado == BC_JOGO_VIVO) return 1;
-  if (ms <= 0) return 0;
+  long long sec, dEv, dAg, diff;
+  if (ms <= 0) return estado == BC_JOGO_VIVO;
   sec = ms / 1000LL;
   dEv = (sec - 3LL * 3600LL) / 86400LL;
   if ((sec - 3LL * 3600LL) < 0 && (sec - 3LL * 3600LL) % 86400LL) dEv--;
   dAg = ((long long)agora - 3LL * 3600LL) / 86400LL;
   if (((long long)agora - 3LL * 3600LL) < 0 && ((long long)agora - 3LL * 3600LL) % 86400LL) dAg--;
-  return dEv == dAg;
-}
-
-static void bcJogoAddCanalUnico(BcJogo *j, const char *nome) {
-  if (!j || !nome || !nome[0] || j->nCanais >= BC_JOGO_CANAIS_MAX) return;
-  for (int k = 0; k < j->nCanais; k++) {
-    if (!strcmp(j->canais[k], nome)) return;
+  diff = (long long)agora * 1000LL - ms;
+  if (dEv == dAg) {
+    return estado != BC_JOGO_VIVO || diff <= 6LL * 3600000LL;
   }
-  snprintf(j->canais[j->nCanais], sizeof j->canais[j->nCanais], "%s", nome);
-  j->nCanais++;
-}
-
-static void bcJogoAdicionarCanaisBrEsporte(BcJogo *j, int esporte) {
-  if (esporte == BC_ESPORTE_BASQUETE) {
-    bcJogoAddCanalUnico(j, "ESPN");
-    bcJogoAddCanalUnico(j, "ESPN 2");
-    bcJogoAddCanalUnico(j, "BandSports");
-  } else if (esporte == BC_ESPORTE_LUTAS) {
-    bcJogoAddCanalUnico(j, "UFC Fight Pass");
-    bcJogoAddCanalUnico(j, "Combate");
-    bcJogoAddCanalUnico(j, "Band");
-  } else if (esporte == BC_ESPORTE_AUTOMOBILISMO) {
-    bcJogoAddCanalUnico(j, "Band");
-    bcJogoAddCanalUnico(j, "BandSports");
-  } else if (esporte == BC_ESPORTE_NFL) {
-    bcJogoAddCanalUnico(j, "ESPN");
-    bcJogoAddCanalUnico(j, "ESPN 2");
-    bcJogoAddCanalUnico(j, "RedeTV");
-    bcJogoAddCanalUnico(j, "Caz\xc3\xa9TV");
-  } else if (esporte == BC_ESPORTE_TENIS) {
-    bcJogoAddCanalUnico(j, "ESPN");
-    bcJogoAddCanalUnico(j, "ESPN 2");
-    bcJogoAddCanalUnico(j, "ESPN 3");
-  }
+  return estado == BC_JOGO_VIVO && diff >= 0 && diff <= 6LL * 3600000LL;
 }
 
 static void bcJogoSessaoF1(const char *abbr, char *dst, size_t cap) {
@@ -486,8 +460,8 @@ static const char *bcJsonSubObj(const char *ini, const char *fim, const char *ch
 static int bcJogoParseEspnComp(const char *ev, const char *evFim, const char *comp, const char *compFim,
                                const char *ligaRotulo, const char *ligaLogo,
                                int esporte, int apenasHoje, time_t agora, BcJogo *out) {
-  const char *st, *typeObj, *comps, *cIt, *lFim;
-  char stBuf[16], detail[24], dateStr[40], evNome[64], sesBuf[24];
+  const char *st, *typeObj, *comps, *cIt;
+  char stBuf[16], detail[24], stName[48], stDesc[48], dateStr[40], evNome[64], sesBuf[24];
   BcJogo j;
   long long ms;
   int idxComp = 0;
@@ -499,12 +473,20 @@ static int bcJogoParseEspnComp(const char *ev, const char *evFim, const char *co
   st = bcJsonSubObj(comp, compFim, "\"status\"");
   if (!st) st = bcJsonSubObj(ev, evFim, "\"status\"");
   typeObj = st ? bcJsonSubObj(st, js_fim(st), "\"type\"") : NULL;
-  stBuf[0] = detail[0] = dateStr[0] = evNome[0] = sesBuf[0] = 0;
+  stBuf[0] = detail[0] = stName[0] = stDesc[0] = dateStr[0] = evNome[0] = sesBuf[0] = 0;
   if (typeObj) {
     const char *tf = js_fim(typeObj);
     js_texto(typeObj, tf, "state", stBuf, sizeof stBuf);
+    js_texto(typeObj, tf, "name", stName, sizeof stName);
+    js_texto(typeObj, tf, "description", stDesc, sizeof stDesc);
     if (!js_texto(typeObj, tf, "shortDetail", detail, sizeof detail))
       js_texto(typeObj, tf, "detail", detail, sizeof detail);
+  }
+  if (strstr(stName, "POSTPONED") || strstr(stName, "CANCELED") || strstr(stName, "CANCELLED") ||
+      strstr(stName, "SUSPENDED") || strstr(stName, "ABANDONED") || strstr(stName, "TBD") ||
+      strstr(stDesc, "Postponed") || strstr(stDesc, "Canceled") || strstr(stDesc, "Cancelled") ||
+      strstr(stDesc, "Suspended") || strstr(detail, "Postponed") || strstr(detail, "Canceled")) {
+    return 0;
   }
   if (!strcmp(stBuf, "in")) j.estado = BC_JOGO_VIVO;
   else if (!strcmp(stBuf, "post")) j.estado = BC_JOGO_FIM;
@@ -590,23 +572,9 @@ static int bcJogoParseEspnComp(const char *ev, const char *evFim, const char *co
     }
   }
 
-  if (esporte != BC_ESPORTE_FUTEBOL) {
-    bcJogoAdicionarCanaisBrEsporte(&j, esporte);
-  }
-  lFim = js_array(comp, compFim, "broadcasts");
-  for (const char *b = lFim; b && j.nCanais < BC_JOGO_CANAIS_MAX; b = js_prox(js_fim(b))) {
-    const char *bf = js_fim(b);
-    const char *names = js_array(b, bf, "names");
-    for (const char *ne = names; ne && j.nCanais < BC_JOGO_CANAIS_MAX; ne = js_prox(js_fim(ne))) {
-      char bn[64];
-      if (js_cadeia(ne, bn, sizeof bn) && bn[0]) {
-        if (esporte == BC_ESPORTE_FUTEBOL || !strncmp(bn, "ESPN", 4) || !strncmp(bn, "Band", 4) ||
-            strstr(bn, "UFC") || strstr(bn, "Combate") || strstr(bn, "Caz")) {
-          bcJogoAddCanalUnico(&j, bn);
-        }
-      }
-    }
-  }
+  // A API da ESPN informa emissoras americanas (NBC, ABC, ESPN EUA, TNT EUA) que
+  // nao refletem os direitos de transmissao no Brasil. Em vez de chutar canais fixos
+  // ou casar emissoras gringas com canais BR, a confirmacao real vem da varredura EPG.
   if (!j.casa[0] && !j.fora[0]) return 0;
   *out = j;
   return 1;
@@ -716,7 +684,7 @@ static void *bcJogosFio(void *arg) {
       for (size_t i = 0; i < sizeof LIGAS / sizeof LIGAS[0] && n < BC_JOGOS_FUT_MAX; i++) {
         char *body = bcJogosBaixar(LIGAS[i].url, 12, NULL);
         if (body) {
-          n = bcJogoParseEspn(body, LIGAS[i].nome, BC_ESPORTE_FUTEBOL, 0, agora, tmp, BC_JOGOS_FUT_MAX, n);
+          n = bcJogoParseEspn(body, LIGAS[i].nome, BC_ESPORTE_FUTEBOL, 1, agora, tmp, BC_JOGOS_FUT_MAX, n);
           free(body);
         }
       }
@@ -819,6 +787,12 @@ static void bcJogoPlainChave(const char *s, char *dst, size_t cap) {
       else if (d == 0x91 || d == 0xB1) r = 'n';
       if (r) { low[lw++] = r; i += 2; continue; }
     }
+    if (c == '+' && lw + 6 < sizeof low) {
+      memcpy(low + lw, " plus ", 6);
+      lw += 6;
+      i++;
+      continue;
+    }
     if (c >= 'A' && c <= 'Z') low[lw++] = (char)(c + ('a' - 'A'));
     else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) low[lw++] = (char)c;
     else low[lw++] = ' ';
@@ -909,4 +883,426 @@ static void bcJogoTermoBusca(const char *nomeEmissora, char *dst, size_t cap) {
     return;
   }
   snprintf(dst, cap, "%s", nomeEmissora);
+}
+
+// --- VARREDURA E AUDITORIA DE EPG PARA JOGOS DE HOJE ---------------------------------
+typedef struct {
+  GCanal *canal;
+  char rotulo[64];
+  char epgNota[72];
+  int  confirmadoEpg;
+  int  conflitoEpg;
+} BcJogoChip;
+
+static void bcJogoNormAscii(const char *src, char *dst, size_t cap) {
+  size_t i = 0, w = 0;
+  int esp = 1;
+  if (!cap) return;
+  dst[0] = 0;
+  if (!src) return;
+  while (src[i] && w + 1 < cap) {
+    unsigned char c = (unsigned char)src[i];
+    if (c == 0xC3 && src[i + 1]) {
+      unsigned char d = (unsigned char)src[i + 1];
+      char r = 0;
+      if ((d >= 0x80 && d <= 0x85) || (d >= 0xA0 && d <= 0xA5)) r = 'a';
+      else if ((d >= 0x88 && d <= 0x8B) || (d >= 0xA8 && d <= 0xAB)) r = 'e';
+      else if ((d >= 0x8C && d <= 0x8F) || (d >= 0xAC && d <= 0xAF)) r = 'i';
+      else if ((d >= 0x92 && d <= 0x96) || (d >= 0xB2 && d <= 0xB6)) r = 'o';
+      else if ((d >= 0x99 && d <= 0x9C) || (d >= 0xB9 && d <= 0xBC)) r = 'u';
+      else if (d == 0x87 || d == 0xA7) r = 'c';
+      else if (d == 0x91 || d == 0xB1) r = 'n';
+      if (r) { dst[w++] = r; esp = 0; i += 2; continue; }
+    }
+    if (c >= 'A' && c <= 'Z') { dst[w++] = (char)(c + ('a' - 'A')); esp = 0; }
+    else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { dst[w++] = (char)c; esp = 0; }
+    else if (!esp) { dst[w++] = ' '; esp = 1; }
+    i++;
+  }
+  while (w > 0 && dst[w - 1] == ' ') w--;
+  dst[w] = 0;
+}
+
+static int bcJogoContemPalavra(const char *hay, const char *needle) {
+  size_t nl;
+  const char *p;
+  if (!hay || !needle || !needle[0]) return 0;
+  nl = strlen(needle);
+  p = hay;
+  while ((p = strstr(p, needle)) != NULL) {
+    int esqOk = (p == hay) || p[-1] == ' ';
+    int dirOk = (p[nl] == 0) || p[nl] == ' ';
+    if (esqOk && dirOk) return 1;
+    p++;
+  }
+  return 0;
+}
+
+static int bcJogoEhCanalEsporteOuAberto(const GCanal *c) {
+  static const char *const EXCL[] = {
+    "globo news", "globonews", "band news", "bandnews", "record news", "recordnews",
+    "cnn", "noticias", "jornal", "jovem pan"
+  };
+  static const char *const INCL[] = {
+    "esport", "sport", "futebol", "sportv", "premiere", "espn", "caze", "combate",
+    "tnt", "space", "band", "globo", "sbt", "record", "dazn", "nba", "ufc",
+    "redetv", "rede tv", "ge tv", "getv", "aberto"
+  };
+  char raw[224], norm[224];
+  const char *catNome;
+  if (!c || !c->nome) return 0;
+  catNome = (c->cat >= 0 && c->cat < nCats && cats[c->cat].nome) ? cats[c->cat].nome : "";
+  snprintf(raw, sizeof raw, "%s %s", catNome, c->nome);
+  bcJogoNormAscii(raw, norm, sizeof norm);
+  for (size_t i = 0; i < sizeof EXCL / sizeof EXCL[0]; i++) {
+    if (strstr(norm, EXCL[i])) return 0;
+  }
+  for (size_t i = 0; i < sizeof INCL / sizeof INCL[0]; i++) {
+    if (strstr(norm, INCL[i])) return 1;
+  }
+  return 0;
+}
+
+static int bcJogoEhRepriseEpg(const char *norm) {
+  if (!norm || !norm[0]) return 1;
+  if (bcJogoContemPalavra(norm, "vt") ||
+      strstr(norm, "reprise") ||
+      strstr(norm, "compacto") ||
+      strstr(norm, "melhores momentos") ||
+      strstr(norm, "melhores lances") ||
+      strstr(norm, "pos jogo") ||
+      strstr(norm, "pre jogo") ||
+      strstr(norm, "countdown")) {
+    return 1;
+  }
+  return 0;
+}
+
+static int bcJogoPalavraRuido(const char *tok) {
+  static const char *const RUIDO[] = {
+    "club", "clube", "athletic", "atletico", "sport", "esporte", "real",
+    "city", "united", "santa", "santo", "novo", "nova", "grand", "prix",
+    "grande", "premio", "formula"
+  };
+  for (size_t i = 0; i < sizeof RUIDO / sizeof RUIDO[0]; i++) {
+    if (!strcmp(tok, RUIDO[i])) return 1;
+  }
+  return 0;
+}
+
+static int bcJogoLadoCasaComEpg(const char *normEpg, const char *nomeLado) {
+  static const struct { const char *en, *pt; } ALIAS[] = {
+    { "bayern munich", "bayern" },
+    { "bayern munich", "munique" },
+    { "inter milan", "internazionale" },
+    { "inter milan", "inter" },
+    { "ac milan", "milan" },
+    { "manchester city", "man city" },
+    { "manchester united", "man united" },
+    { "manchester united", "man utd" },
+    { "paris saint germain", "psg" },
+    { "paris saint germain", "paris" },
+    { "atletico mineiro", "atletico mg" },
+    { "atletico mineiro", "mineiro" },
+    { "athletico paranaense", "athletico pr" },
+    { "athletico paranaense", "paranaense" },
+    { "brazil", "brasil" },
+    { "germany", "alemanha" },
+    { "spain", "espanha" },
+    { "france", "franca" },
+    { "england", "inglaterra" },
+    { "italy", "italia" },
+    { "netherlands", "holanda" },
+    { "uruguay", "uruguai" },
+    { "paraguay", "paraguai" },
+    { "switzerland", "suica" },
+    { "belgium", "belgica" },
+    { "croatia", "croacia" },
+    { "poland", "polonia" },
+    { "japan", "japao" },
+    { "morocco", "marrocos" },
+    { "united states", "estados unidos" },
+    { "qatar", "catar" }
+  };
+  char normLado[96];
+  const char *p;
+  if (!normEpg || !normEpg[0] || !nomeLado || !nomeLado[0]) return 0;
+  bcJogoNormAscii(nomeLado, normLado, sizeof normLado);
+  if (strlen(normLado) >= 3 && bcJogoContemPalavra(normEpg, normLado)) return 1;
+  for (size_t i = 0; i < sizeof ALIAS / sizeof ALIAS[0]; i++) {
+    if (!strcmp(normLado, ALIAS[i].en) && bcJogoContemPalavra(normEpg, ALIAS[i].pt)) return 1;
+  }
+  p = normLado;
+  while (*p) {
+    char tok[48];
+    size_t tl = 0;
+    while (*p == ' ') p++;
+    while (*p && *p != ' ' && tl + 1 < sizeof tok) tok[tl++] = *p++;
+    tok[tl] = 0;
+    while (*p && *p != ' ') p++;
+    if (tl >= 4 && !bcJogoPalavraRuido(tok) && bcJogoContemPalavra(normEpg, tok)) return 1;
+  }
+  return 0;
+}
+
+static int bcJogoTextoCasaComJogo(const char *normEpg, const BcJogo *m) {
+  if (!normEpg || !normEpg[0] || !m) return 0;
+  if (bcJogoEhRepriseEpg(normEpg)) return 0;
+
+  if (m->esporte == BC_ESPORTE_AUTOMOBILISMO) {
+    char comb[160];
+    if (!strstr(normEpg, "formula 1") && !bcJogoContemPalavra(normEpg, "f1") && !strstr(normEpg, "grande premio"))
+      return 0;
+    snprintf(comb, sizeof comb, "%s %s", m->casa, m->liga);
+    return bcJogoLadoCasaComEpg(normEpg, comb);
+  }
+
+  if (m->casa[0] && m->fora[0]) {
+    if (bcJogoLadoCasaComEpg(normEpg, m->casa) && bcJogoLadoCasaComEpg(normEpg, m->fora))
+      return 1;
+  }
+
+  if (m->esporte == BC_ESPORTE_LUTAS) {
+    if (bcJogoContemPalavra(normEpg, "ufc") || bcJogoContemPalavra(normEpg, "mma")) {
+      if ((m->casa[0] && bcJogoLadoCasaComEpg(normEpg, m->casa)) ||
+          (m->fora[0] && bcJogoLadoCasaComEpg(normEpg, m->fora))) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static int bcJogoMinutoBrt(long long msUtc) {
+  long long min = ((msUtc / 60000LL) - 180LL) % 1440LL;
+  if (min < 0) min += 1440LL;
+  return (int)min;
+}
+
+static int bcJogoDiffMinCirc(int a, int b) {
+  int d = (a - b) % 1440;
+  if (d > 720) d -= 1440;
+  if (d < -720) d += 1440;
+  return d;
+}
+
+static int bcJogoLerHoraLinha(const char *linha, int *iniMin, int *fimMin) {
+  const char *p = linha;
+  while (p && *p) {
+    if (p[0] >= '0' && p[0] <= '9' && p[1] >= '0' && p[1] <= '9' && p[2] == ':' &&
+        p[3] >= '0' && p[3] <= '9' && p[4] >= '0' && p[4] <= '9') {
+      int sh = (p[0] - '0') * 10 + (p[1] - '0');
+      int sm = (p[3] - '0') * 10 + (p[4] - '0');
+      const char *q = p + 5;
+      while (*q == ' ') q++;
+      if (*q == '-') q++;
+      else if ((unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
+               ((unsigned char)q[2] == 0x93 || (unsigned char)q[2] == 0x94)) q += 3;
+      else { p++; continue; }
+      while (*q == ' ') q++;
+      if (q[0] >= '0' && q[0] <= '9' && q[1] >= '0' && q[1] <= '9' && q[2] == ':' &&
+          q[3] >= '0' && q[3] <= '9' && q[4] >= '0' && q[4] <= '9') {
+        int eh = (q[0] - '0') * 10 + (q[1] - '0');
+        int em = (q[3] - '0') * 10 + (q[4] - '0');
+        if (sh <= 23 && sm <= 59 && eh <= 23 && em <= 59) {
+          *iniMin = sh * 60 + sm;
+          *fimMin = eh * 60 + em;
+          return 1;
+        }
+      }
+    }
+    p++;
+  }
+  return 0;
+}
+
+static int bcJogoJanelaMinOk(const char *linha, int ehAgora, const BcJogo *m) {
+  int iniMin = 0, fimMin = 0, kickMin, dIni;
+  if (ehAgora && m->estado == BC_JOGO_VIVO) return 1;
+  if (m->inicioMs <= 0) return 1;
+  if (!bcJogoLerHoraLinha(linha, &iniMin, &fimMin)) return 1;
+  kickMin = bcJogoMinutoBrt(m->inicioMs);
+  dIni = bcJogoDiffMinCirc(iniMin, kickMin);
+  if (dIni >= -150 && dIni <= 240) return 1;
+  {
+    int adj = (iniMin - 30 + 1440) % 1440;
+    if (fimMin >= adj) return kickMin >= adj && kickMin <= fimMin;
+    return kickMin >= adj || kickMin <= fimMin;
+  }
+}
+
+static int bcJogoEncontrarEpgNoCanal(GCanal *c, const BcJogo *m, time_t agora,
+                                     char *notaDst, size_t notaCap) {
+  if (!c || !m) return 0;
+  if (notaDst && notaCap) notaDst[0] = 0;
+
+  // 1. Varre todas as linhas do EPG enviado pelo servidor BestCine (Agora + proximos de hoje)
+  if (c->desc && c->desc[0]) {
+    const char *p = c->desc;
+    while (*p) {
+      const char *nl = strpbrk(p, "\r\n");
+      size_t len = nl ? (size_t)(nl - p) : strlen(p);
+      if (len > 0) {
+        char linha[224], norm[224];
+        size_t cp = len < sizeof linha - 1 ? len : sizeof linha - 1;
+        memcpy(linha, p, cp);
+        linha[cp] = 0;
+        if (!strstr(linha, "Canal ao vivo")) {
+          int ehAgora;
+          bcJogoNormAscii(linha, norm, sizeof norm);
+          ehAgora = strstr(norm, "agora") != NULL;
+          if (bcJogoTextoCasaComJogo(norm, m) && bcJogoJanelaMinOk(linha, ehAgora, m)) {
+            if (notaDst && notaCap) snprintf(notaDst, notaCap, "%s", linha);
+            return 1;
+          }
+        }
+      }
+      if (!nl) break;
+      p = nl + 1;
+      while (*p == '\r' || *p == '\n') p++;
+    }
+  }
+
+  // 2. Varre a grade nativa (epgshare01 / Xtream) na janela do horario do jogo
+  if (c->epg >= 0 || xtCurta(c)) {
+    EpgProg progs[12];
+    time_t ref = (m->estado == BC_JOGO_VIVO || m->inicioMs <= 0) ? agora : (time_t)(m->inicioMs / 1000LL);
+    time_t de = ref - 90 * 60;
+    time_t ate = ref + 4 * 3600;
+    int np = c->epg >= 0 ? epg_faixa(c->epg, de, ate, progs, 12)
+                         : xtepg_faixa(c->id, de, ate, progs, 12);
+    for (int i = 0; i < np; i++) {
+      char norm[224];
+      if (!progs[i].titulo || !progs[i].titulo[0]) continue;
+      bcJogoNormAscii(progs[i].titulo, norm, sizeof norm);
+      if (bcJogoTextoCasaComJogo(norm, m)) {
+        if (notaDst && notaCap) snprintf(notaDst, notaCap, "%s", progs[i].titulo);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static int bcJogoTituloGenerico(const char *tit, const char *nomeCanal) {
+  char nt[128], tk[96], ck[96];
+  size_t lt, lc;
+  if (!tit || !tit[0]) return 1;
+  bcJogoNormAscii(tit, nt, sizeof nt);
+  if (strlen(nt) < 3) return 1;
+  if (!strncmp(nt, "ao vivo", 7) || !strncmp(nt, "programacao", 11) ||
+      !strncmp(nt, "sem informac", 12) || !strncmp(nt, "canal ao vivo", 13) ||
+      !strncmp(nt, "em breve", 8)) return 1;
+  bcJogoPlainChave(tit, tk, sizeof tk);
+  bcJogoPlainChave(nomeCanal, ck, sizeof ck);
+  lt = strlen(tk); lc = strlen(ck);
+  if (lt > 0 && lc > 0) {
+    if (!strcmp(tk, ck)) return 1;
+    if (lc > lt && !strncmp(ck, tk, lt) && bcJogoSufixoVariante(ck + lt)) return 1;
+    if (lt > lc && !strncmp(tk, ck, lc) && bcJogoSufixoVariante(tk + lc)) return 1;
+  }
+  return 0;
+}
+
+static int bcJogoTituloAtualCanal(GCanal *c, time_t agora, char *dst, size_t cap) {
+  if (!c || !dst || !cap) return 0;
+  dst[0] = 0;
+  if (c->desc && c->desc[0]) {
+    const char *nl = strpbrk(c->desc, "\r\n");
+    size_t len = nl ? (size_t)(nl - c->desc) : strlen(c->desc);
+    char l1[224], norm[224];
+    size_t cp = len < sizeof l1 - 1 ? len : sizeof l1 - 1;
+    memcpy(l1, c->desc, cp);
+    l1[cp] = 0;
+    bcJogoNormAscii(l1, norm, sizeof norm);
+    if (strstr(norm, "agora")) {
+      const char *colon = strchr(l1, ')');
+      if (colon) colon = strchr(colon, ':');
+      if (colon) {
+        colon++;
+        while (*colon == ' ') colon++;
+        if (*colon) {
+          snprintf(dst, cap, "%s", colon);
+          return 1;
+        }
+      }
+    }
+  }
+  if (c->epg >= 0 || xtCurta(c)) {
+    EpgProg p[2];
+    int np = c->epg >= 0 ? epg_faixa(c->epg, agora, agora + 1, p, 2)
+                         : xtepg_faixa(c->id, agora, agora + 1, p, 2);
+    if (np > 0 && p[0].titulo && p[0].titulo[0]) {
+      snprintf(dst, cap, "%s", p[0].titulo);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int bcJogoMontarChips(const BcJogo *m, BcJogoChip *out, int cap) {
+  int n = 0;
+  time_t agora = time(NULL);
+  if (!m || !out || cap <= 0) return 0;
+
+  // 1. Varre canais esportivos/abertos em busca de confirmacao real no EPG
+  for (int i = 0; i < nCanais && n < cap; i++) {
+    char nota[72];
+    int dup = 0;
+    if (!bcJogoEhCanalEsporteOuAberto(&canais[i])) continue;
+    if (!bcJogoEncontrarEpgNoCanal(&canais[i], m, agora, nota, sizeof nota)) continue;
+    for (int k = 0; k < n; k++) {
+      if (out[k].canal == &canais[i]) { dup = 1; break; }
+    }
+    if (dup) continue;
+    memset(&out[n], 0, sizeof out[n]);
+    out[n].canal = &canais[i];
+    snprintf(out[n].rotulo, sizeof out[n].rotulo, "%s", canais[i].nome ? canais[i].nome : "");
+    snprintf(out[n].epgNota, sizeof out[n].epgNota, "%s", nota);
+    out[n].confirmadoEpg = 1;
+    n++;
+  }
+
+  // 2. Acrescenta canais divulgados pelo guia brasileiro (FutebolnaTV), sem duplicar
+  //    e auditando divergencias quando o jogo estiver ao vivo agora.
+  for (int c = 0; c < m->nCanais && n < cap; c++) {
+    GCanal *hit = bcJogoCasarCanal(m->canais[c]);
+    int dup = 0;
+    if (hit) {
+      for (int k = 0; k < n; k++) {
+        if (out[k].canal == hit) { dup = 1; break; }
+      }
+      if (dup) continue;
+    }
+    memset(&out[n], 0, sizeof out[n]);
+    out[n].canal = hit;
+    snprintf(out[n].rotulo, sizeof out[n].rotulo, "%s", m->canais[c]);
+    if (hit && m->estado == BC_JOGO_VIVO) {
+      char titAtual[96];
+      if (bcJogoTituloAtualCanal(hit, agora, titAtual, sizeof titAtual) &&
+          !bcJogoTituloGenerico(titAtual, hit->nome)) {
+        char normTit[128];
+        bcJogoNormAscii(titAtual, normTit, sizeof normTit);
+        if (!bcJogoTextoCasaComJogo(normTit, m)) {
+          out[n].conflitoEpg = 1;
+          snprintf(out[n].epgNota, sizeof out[n].epgNota, "%s", titAtual);
+        }
+      }
+    }
+    n++;
+  }
+  return n;
+}
+
+static int bcJogoTemCanalDisponivel(const BcJogo *m) {
+  BcJogoChip chips[BC_JOGO_CANAIS_MAX];
+  int nc;
+  if (!m) return 0;
+  if (nCanais <= 0) return 1;
+  nc = bcJogoMontarChips(m, chips, BC_JOGO_CANAIS_MAX);
+  for (int i = 0; i < nc; i++) {
+    if (chips[i].confirmadoEpg) return 1;
+    if (chips[i].canal && !chips[i].conflitoEpg) return 1;
+  }
+  return 0;
 }

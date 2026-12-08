@@ -3343,26 +3343,86 @@ enum { FT_HTTP = 1 << 0, FT_P2P = 1 << 1 };
 enum { FS_1GB = 1 << 0, FS_5GB = 1 << 1, FS_10GB = 1 << 2, FS_20GB = 1 << 3 };
 
 static unsigned rfQual, rfLing, rfTipo, rfTam;
-static int rfCarregado;
-static int fltAberto, fltFoco;
+static int rfCarregado, rfPorTitulo;
+static char rfAlvoAtual[64];
+static int fltAberto, fltFoco, fltEscopoTitulo;
 static float fltAnim;
 
+static void rfTituloChave(char *dst, size_t cap) {
+  const char *src = alvoPedido[0] ? alvoPedido : alvoLista;
+  const char *c;
+  size_t len;
+  if (!dst || !cap) return;
+  dst[0] = 0;
+  if (!src || !src[0] || canalFolha) return;
+  len = strlen(src);
+  if (!strncmp(src, "tt", 2) && (c = strchr(src, ':')) != NULL) {
+    len = (size_t)(c - src);
+  } else if (!strncmp(src, "tmdb:", 5) && (c = strchr(src + 5, ':')) != NULL) {
+    len = (size_t)(c - src);
+  }
+  if (len >= cap) len = cap - 1;
+  memcpy(dst, src, len);
+  dst[len] = 0;
+  for (size_t i = 0; i < len; i++) {
+    if ((unsigned char)dst[i] < 32 || dst[i] == '\t') dst[i] = ' ';
+  }
+}
+
 static void rfGarantir(void) {
-  if (rfCarregado) return;
+  char chave[64];
+  rfTituloChave(chave, sizeof chave);
+  if (rfCarregado && !strcmp(chave, rfAlvoAtual)) return;
+  snprintf(rfAlvoAtual, sizeof rfAlvoAtual, "%s", chave);
   rfCarregado = 1;
-  ajustes_fontes_filtros_ler(&rfQual, &rfLing, &rfTipo, &rfTam);
+  if (chave[0] && ajustes_fontes_filtros_titulo_ler(chave, &rfQual, &rfLing, &rfTipo, &rfTam)) {
+    rfPorTitulo = 1;
+  } else {
+    rfPorTitulo = 0;
+    ajustes_fontes_filtros_ler(&rfQual, &rfLing, &rfTipo, &rfTam);
+  }
 }
 static int rfAtivo(void) {
   rfGarantir();
   return (rfQual | rfLing | rfTipo | rfTam) != 0;
 }
-static void rfSalvar(void) {
-  rfCarregado = 1;
-  ajustes_fontes_filtros_gravar(rfQual, rfLing, rfTipo, rfTam);
+static void rfLerModalEscopo(unsigned *q, unsigned *l, unsigned *t, unsigned *s) {
+  rfGarantir();
+  if (fltEscopoTitulo && rfAlvoAtual[0]) {
+    if (!ajustes_fontes_filtros_titulo_ler(rfAlvoAtual, q, l, t, s)) {
+      *q = *l = *t = *s = 0;
+    }
+  } else {
+    ajustes_fontes_filtros_ler(q, l, t, s);
+  }
+}
+static void rfGravarModalEscopo(unsigned q, unsigned l, unsigned t, unsigned s) {
+  if (fltEscopoTitulo && rfAlvoAtual[0]) {
+    ajustes_fontes_filtros_titulo_gravar(rfAlvoAtual, q, l, t, s);
+  } else {
+    ajustes_fontes_filtros_gravar(q, l, t, s);
+  }
+  rfCarregado = 0;
+  rfGarantir();
 }
 static void rfLimpar(void) {
-  rfQual = rfLing = rfTipo = rfTam = 0;
-  rfSalvar();
+  rfGarantir();
+  if (fltAberto) {
+    rfGravarModalEscopo(0, 0, 0, 0);
+  } else if (rfPorTitulo && rfAlvoAtual[0]) {
+    ajustes_fontes_filtros_titulo_gravar(rfAlvoAtual, 0, 0, 0, 0);
+    rfCarregado = 0;
+    rfGarantir();
+    if (rfQual | rfLing | rfTipo | rfTam) {
+      ajustes_fontes_filtros_gravar(0, 0, 0, 0);
+      rfCarregado = 0;
+      rfGarantir();
+    }
+  } else {
+    ajustes_fontes_filtros_gravar(0, 0, 0, 0);
+    rfCarregado = 0;
+    rfGarantir();
+  }
 }
 static int rfPassa(const Stream *s);
 
@@ -3470,7 +3530,7 @@ static int chipsOcultos(char *nomes, size_t nn) {
   if (k && nomes)
     for (int b = 0; b < BT_N; b++)
       if (botaoLigado(b)) {
-        const char *rot = b == BT_FILTROS ? "Filtros" : rotuloBotao(b);
+        const char *rot = b == BT_FILTROS ? (rfPorTitulo ? "Filtro deste título" : "Filtros") : rotuloBotao(b);
         if (!rot) continue;
         size_t l = strlen(nomes);
         snprintf(nomes + l, nn - l, "%s%s", l ? ", " : "", b == BT_DUB ? rot : i18n(rot));
@@ -4389,19 +4449,32 @@ static void montarBase(int automatica) {
     alturaTotal = y;
     return;
   }
-  // #400/#402: ordem do addon, com negativas de cache conhecidas no fim.
+  // #400/#402: ordem do addon, com destaque "Melhor para esta TV" fixo no topo
+  // (quando aplicavel) e negativas de cache conhecidas no fim.
   // Rebuilt only when the source data or settings change.
   if (ordemDoAddon() || ajustes_fonte_ordem_addon()) {
     // A classificacao do StreamFit (avisos "Acima da conexao") e o
     // enriquecimento de canal (grupoRes -> stream_canal_enriquecer) continuam;
-    // so a ordem e a do addon.
+    // so a ordem abaixo do destaque e a do addon.
     fitAtualizar();
     memset(secN, 0, sizeof secN);
     nOrdem = 0;
-    if (saved >= 0) porLinha(saved, &y, automatica);
+    if (saved >= 0) {
+      m = saved;
+      (void)grupoRes(&lista[m]);
+      porLinha(m, &y, automatica);
+      y += FOLHA_SEC_GAP - FOLHA_LINHA_GAP;
+    } else if (!ordemDoAddon() && melhorFolha >= 0 && melhorFolha < n &&
+               !lista[melhorFolha].foraCache && passaFiltro(melhorFolha) && nFiltrados() > 1 &&
+               (melhorFolha >= fitN || fitClasses[melhorFolha] != SF_PESADA)) {
+      m = melhorFolha;
+      (void)grupoRes(&lista[m]);
+      porLinha(m, &y, automatica);
+      y += FOLHA_SEC_GAP - FOLHA_LINHA_GAP;
+    }
     for (int fora = 0; fora < (ordemDoAddon() ? 1 : 2); fora++) for (k = 0; k < n; k++) {
       i = ORD(k);
-      if (i == saved || !passaFiltro(i) || (!ordemDoAddon() && !!lista[i].foraCache != fora)) continue;
+      if (i == m || !passaFiltro(i) || (!ordemDoAddon() && !!lista[i].foraCache != fora)) continue;
       (void)grupoRes(&lista[i]);
       porLinha(i, &y, automatica);
     }
@@ -4468,7 +4541,7 @@ static void folhaDados(void) {
   static int busy, valid;
   static struct FolhaChave {
     unsigned revisao, regras, mortas, abas;
-    int valores[33];
+    int valores[34];
     char audio[96], qualidade[32];
     FonteFalhaConfig falhas;
     int decoder[8];
@@ -4491,7 +4564,7 @@ static void folhaDados(void) {
     ajustes_fonte_regex_modo(), ajustes_fonte_usar_outros(), ajustes_fonte_ordem_uso(),
     ajustes_dolby_vision(), ajustes_dv_mkv(), ajustes_dolby_atmos(),
     ajustes_tamanho_min_gb(), ajustes_tamanho_max_gb(), ajustes_idioma(),
-    ondever_n(alvoPedido), fitN, (int)rfQual, (int)rfLing, (int)rfTipo, (int)rfTam};
+    ondever_n(alvoPedido), fitN, (int)rfQual, (int)rfLing, (int)rfTipo, (int)rfTam, rfPorTitulo};
   memcpy(key.valores, v, sizeof v);
   snprintf(key.audio, sizeof key.audio, "%s", idiomaFiltroAudio());
   snprintf(key.qualidade, sizeof key.qualidade, "%s", ajustes_qualidade());
@@ -5021,30 +5094,49 @@ static void okNaLinha(void) {
 }
 
 static void fltAlternar(int idx) {
+  unsigned q = 0, l = 0, t = 0, s = 0;
+  if (idx == 16) {
+    if (rfAlvoAtual[0]) fltEscopoTitulo = 1;
+    return;
+  }
+  if (idx == 17) {
+    fltEscopoTitulo = 0;
+    return;
+  }
+  if (idx == 14 || idx == 15) {
+    fltAberto = 0;
+    return;
+  }
+  if (idx == 0) {
+    rfLimpar();
+    rolagem = 0; velRol = 0;
+    if (grupo == 1) foco = 0;
+    return;
+  }
+  rfLerModalEscopo(&q, &l, &t, &s);
   switch (idx) {
-    case 0: rfLimpar(); break;
-    case 1: rfQual ^= FQ_4K;   rfSalvar(); break;
-    case 2: rfQual ^= FQ_1080; rfSalvar(); break;
-    case 3: rfQual ^= FQ_720;  rfSalvar(); break;
-    case 4: rfQual ^= FQ_480;  rfSalvar(); break;
-    case 5: rfTipo ^= FT_HTTP; rfSalvar(); break;
-    case 6: rfTipo ^= FT_P2P;  rfSalvar(); break;
-    case 7: rfLing ^= FL_PT;   rfSalvar(); break;
-    case 8: rfLing ^= FL_EN;   rfSalvar(); break;
-    case 9: rfLing ^= FL_ES;   rfSalvar(); break;
-    case 10: rfTam ^= FS_1GB;  rfSalvar(); break;
-    case 11: rfTam ^= FS_5GB;  rfSalvar(); break;
-    case 12: rfTam ^= FS_10GB; rfSalvar(); break;
-    case 13: rfTam ^= FS_20GB; rfSalvar(); break;
-    case 14:
-    case 15: fltAberto = 0; return;
+    case 1: q ^= FQ_4K;   break;
+    case 2: q ^= FQ_1080; break;
+    case 3: q ^= FQ_720;  break;
+    case 4: q ^= FQ_480;  break;
+    case 5: t ^= FT_HTTP; break;
+    case 6: t ^= FT_P2P;  break;
+    case 7: l ^= FL_PT;   break;
+    case 8: l ^= FL_EN;   break;
+    case 9: l ^= FL_ES;   break;
+    case 10: s ^= FS_1GB;  break;
+    case 11: s ^= FS_5GB;  break;
+    case 12: s ^= FS_10GB; break;
+    case 13: s ^= FS_20GB; break;
     default: return;
   }
+  rfGravarModalEscopo(q, l, t, s);
   rolagem = 0; velRol = 0;
   if (grupo == 1) foco = 0;
 }
 static int filtrosEvento(const SDL_Event *e) {
   SDL_Keycode k;
+  int temEscopo = rfAlvoAtual[0] != 0;
   if (!fltAberto) return 0;
   if (e->type != SDL_KEYDOWN) return 1;
   k = e->key.keysym.sym;
@@ -5053,7 +5145,8 @@ static int filtrosEvento(const SDL_Event *e) {
     return 1;
   }
   if (k == SDLK_UP) {
-    if (fltFoco >= 1 && fltFoco <= 4) fltFoco = 15;
+    if (fltFoco == 16 || fltFoco == 17) fltFoco = 15;
+    else if (fltFoco >= 1 && fltFoco <= 4) fltFoco = temEscopo ? (fltFoco <= 2 ? 16 : 17) : 15;
     else if (fltFoco >= 7 && fltFoco <= 9) fltFoco = fltFoco - 6;
     else if (fltFoco == 5) fltFoco = 7;
     else if (fltFoco == 6) fltFoco = 8;
@@ -5062,7 +5155,9 @@ static int filtrosEvento(const SDL_Event *e) {
     else if (fltFoco == 0) fltFoco = 10;
     else if (fltFoco == 14) fltFoco = 13;
   } else if (k == SDLK_DOWN) {
-    if (fltFoco == 15) fltFoco = 4;
+    if (fltFoco == 15) fltFoco = temEscopo ? 17 : 4;
+    else if (fltFoco == 16) fltFoco = 1;
+    else if (fltFoco == 17) fltFoco = 3;
     else if (fltFoco == 1) fltFoco = 7;
     else if (fltFoco == 2) fltFoco = 8;
     else if (fltFoco == 3 || fltFoco == 4) fltFoco = 9;
@@ -5073,13 +5168,15 @@ static int filtrosEvento(const SDL_Event *e) {
     else if (fltFoco == 10 || fltFoco == 11) fltFoco = 0;
     else if (fltFoco == 12 || fltFoco == 13) fltFoco = 14;
   } else if (k == SDLK_LEFT) {
-    if (fltFoco > 1 && fltFoco <= 4) fltFoco--;
+    if (fltFoco == 17) fltFoco = 16;
+    else if (fltFoco > 1 && fltFoco <= 4) fltFoco--;
     else if (fltFoco > 7 && fltFoco <= 9) fltFoco--;
     else if (fltFoco == 6) fltFoco = 5;
     else if (fltFoco > 10 && fltFoco <= 13) fltFoco--;
     else if (fltFoco == 14) fltFoco = 0;
   } else if (k == SDLK_RIGHT) {
-    if (fltFoco >= 1 && fltFoco < 4) fltFoco++;
+    if (fltFoco == 16) fltFoco = 17;
+    else if (fltFoco >= 1 && fltFoco < 4) fltFoco++;
     else if (fltFoco >= 7 && fltFoco < 9) fltFoco++;
     else if (fltFoco == 5) fltFoco = 6;
     else if (fltFoco >= 10 && fltFoco < 13) fltFoco++;
@@ -5188,7 +5285,7 @@ void stream_folha_evento(const SDL_Event *e) {
         case BT_SO_MP4:     soMp4 = !soMp4; rolagem=0;velRol=0; break;
         case BT_CACHE:      soCache = !soCache; rolagem=0;velRol=0; break;
         case BT_DUB:        soDub = !soDub; rolagem=0;velRol=0; break;
-        case BT_FILTROS:    rfGarantir(); fltAberto = 1; fltFoco = 1; break;
+        case BT_FILTROS:    rfGarantir(); fltEscopoTitulo = (rfAlvoAtual[0] && rfPorTitulo) ? 1 : 0; fltAberto = 1; fltFoco = 1; break;
         default:            aberta=0; break;
       }
     }
@@ -5917,24 +6014,29 @@ static void filtroDesenhaSecao(float ix, float y, float iw, const char *titulo,
   }
 }
 
-static int rfContarAtivos(void) {
+static int rfContarMasc(unsigned q, unsigned l, unsigned t, unsigned s) {
   int n = 0;
   for (int b = 0; b < 4; b++) {
-    if (rfQual & (1u << b)) n++;
-    if (rfTam  & (1u << b)) n++;
-    if (b < 3 && (rfLing & (1u << b))) n++;
-    if (b < 2 && (rfTipo & (1u << b))) n++;
+    if (q & (1u << b)) n++;
+    if (s & (1u << b)) n++;
+    if (b < 3 && (l & (1u << b))) n++;
+    if (b < 2 && (t & (1u << b))) n++;
   }
   return n;
 }
 
 static void desenhaFiltros(float x, float w, int ptr) {
   float a = fltAnim;
+  unsigned mq = 0, ml = 0, mt = 0, ms = 0;
+  int temEscopo;
+  float yOff;
   if (a < .01f) return;
-  rfGarantir();
+  rfLerModalEscopo(&mq, &ml, &mt, &ms);
+  temEscopo = rfAlvoAtual[0] != 0;
+  yOff = temEscopo ? 82.0f : 0.0f;
   float ar, ag, ab;
   ajustes_acento(&ar, &ag, &ab);
-  float cw = fminf(w - 72.0f, 580.0f), ch = 532.0f;
+  float cw = fminf(w - 72.0f, 580.0f), ch = 532.0f + yOff;
   float cx = x + (w - cw) * .5f, cy = (NV_TELA_H - ch) * .5f + (1.0f - a) * 16.0f;
   float pad = 36.0f, ix = cx + pad, iw = cw - 2.0f * pad;
   gfx_cor((GfxRect){x, 0, w, NV_TELA_H}, 0, 0, 0, 0, .55f * a);
@@ -5949,7 +6051,7 @@ static void desenhaFiltros(float x, float w, int ptr) {
   TxtLinha tit = txt_linha(TXT_ILHA_TITULO, i18n("Filtros"), 243, 242, 239, 255);
   txt_desenhar_alpha(tit, ix, hy + 2.0f, a);
   {
-    int ativos = rfContarAtivos();
+    int ativos = rfContarMasc(mq, ml, mt, ms);
     if (ativos > 0) {
       char badge[16];
       snprintf(badge, sizeof badge, "%d", ativos);
@@ -5982,44 +6084,53 @@ static void desenhaFiltros(float x, float w, int ptr) {
 
   gfx_cor((GfxRect){ix, cy + 80.0f, iw, 1.0f}, 0, 1, 1, 1, .08f * a);
 
+  if (temEscopo) {
+    const FiltroOpcao eItens[] = {
+      {16, rfPorTitulo ? "Só este título •" : "Só este título", fltEscopoTitulo != 0},
+      {17, "Padrão global",                                      fltEscopoTitulo == 0},
+    };
+    filtroDesenhaSecao(ix, cy + 94.0f, iw, "Aplicar em", eItens, 2, a, ptr, ar, ag, ab);
+  }
+
   const FiltroOpcao qItens[] = {
-    {1, "4K",    (rfQual & FQ_4K)   != 0},
-    {2, "1080p", (rfQual & FQ_1080) != 0},
-    {3, "720p",  (rfQual & FQ_720)  != 0},
-    {4, "480p",  (rfQual & FQ_480)  != 0},
+    {1, "4K",    (mq & FQ_4K)   != 0},
+    {2, "1080p", (mq & FQ_1080) != 0},
+    {3, "720p",  (mq & FQ_720)  != 0},
+    {4, "480p",  (mq & FQ_480)  != 0},
   };
   const FiltroOpcao lItens[] = {
-    {7, "Português", (rfLing & FL_PT) != 0},
-    {8, "Inglês",    (rfLing & FL_EN) != 0},
-    {9, "Espanhol",  (rfLing & FL_ES) != 0},
+    {7, "Português", (ml & FL_PT) != 0},
+    {8, "Inglês",    (ml & FL_EN) != 0},
+    {9, "Espanhol",  (ml & FL_ES) != 0},
   };
   const FiltroOpcao tItens[] = {
-    {5, "HTTP", (rfTipo & FT_HTTP) != 0},
-    {6, "P2P",  (rfTipo & FT_P2P)  != 0},
+    {5, "HTTP", (mt & FT_HTTP) != 0},
+    {6, "P2P",  (mt & FT_P2P)  != 0},
   };
   const FiltroOpcao sItens[] = {
-    {10, "1GB",  (rfTam & FS_1GB)  != 0},
-    {11, "5GB",  (rfTam & FS_5GB)  != 0},
-    {12, "10GB", (rfTam & FS_10GB) != 0},
-    {13, "20GB", (rfTam & FS_20GB) != 0},
+    {10, "1GB",  (ms & FS_1GB)  != 0},
+    {11, "5GB",  (ms & FS_5GB)  != 0},
+    {12, "10GB", (ms & FS_10GB) != 0},
+    {13, "20GB", (ms & FS_20GB) != 0},
   };
 
-  filtroDesenhaSecao(ix, cy + 96.0f,  iw, "Qualidade",       qItens, 4, a, ptr, ar, ag, ab);
-  filtroDesenhaSecao(ix, cy + 184.0f, iw, "Idioma do áudio", lItens, 3, a, ptr, ar, ag, ab);
-  filtroDesenhaSecao(ix, cy + 272.0f, iw, "Tipo de fonte",   tItens, 2, a, ptr, ar, ag, ab);
-  filtroDesenhaSecao(ix, cy + 360.0f, iw, "Tamanho máximo",  sItens, 4, a, ptr, ar, ag, ab);
+  filtroDesenhaSecao(ix, cy + 96.0f  + yOff, iw, "Qualidade",       qItens, 4, a, ptr, ar, ag, ab);
+  filtroDesenhaSecao(ix, cy + 184.0f + yOff, iw, "Idioma do áudio", lItens, 3, a, ptr, ar, ag, ab);
+  filtroDesenhaSecao(ix, cy + 272.0f + yOff, iw, "Tipo de fonte",   tItens, 2, a, ptr, ar, ag, ab);
+  filtroDesenhaSecao(ix, cy + 360.0f + yOff, iw, "Tamanho máximo",  sItens, 4, a, ptr, ar, ag, ab);
 
-  gfx_cor((GfxRect){ix, cy + 446.0f, iw, 1.0f}, 0, 1, 1, 1, .07f * a);
+  gfx_cor((GfxRect){ix, cy + 446.0f + yOff, iw, 1.0f}, 0, 1, 1, 1, .07f * a);
 
   {
-    const char *rotLimpar = i18n("Limpar");
+    int temLimpar = (mq | ml | mt | ms) != 0 || (fltEscopoTitulo && rfPorTitulo);
+    const char *rotLimpar = (fltEscopoTitulo && rfPorTitulo) ? "Usar padrão global" : i18n("Limpar");
     const char *rotAplicar = i18n("Aplicar");
-    float fy = cy + 460.0f, fh = 46.0f;
+    float fy = cy + 460.0f + yOff, fh = 46.0f;
     TxtLinha ll = txt_linha(TXT_HERO_META, rotLimpar, 255, 255, 255, 255);
     TxtLinha la = txt_linha(TXT_HERO_META, rotAplicar, 255, 255, 255, 255);
     float wl = fmaxf(112.0f, (float)ll.w + 40.0f);
     float wa = fmaxf(132.0f, (float)la.w + 48.0f);
-    float opL = rfAtivo() || fltFoco == 0 ? a : a * .48f;
+    float opL = temLimpar || fltFoco == 0 ? a : a * .48f;
     filtroDesenhaPill(ix, fy, wl, fh, 0, rotLimpar, 0, 0, opL, ptr, ar, ag, ab);
     filtroDesenhaPill(ix + iw - wa, fy, wa, fh, 14, rotAplicar, 0, 1, a, ptr, ar, ag, ab);
   }
@@ -6136,8 +6247,9 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
       ajuda=ajudaFiltroAudio();
     else if(botaoDe(foco)==BT_FILTROS)
       ajuda=rfAtivo()
-        ? "Filtros personalizados ativos. OK abre para alterar ou limpar."
-        : "Abre filtros persistentes de qualidade, idioma, tipo e tamanho.";
+        ? (rfPorTitulo ? "Filtro deste título ativo. OK abre para alterar ou voltar ao padrão."
+                       : "Filtros personalizados ativos. OK abre para alterar ou limpar.")
+        : "Abre filtros de qualidade, idioma, tipo e tamanho (por título ou global).";
     else if(botaoDe(foco)==BT_SO_MP4)
       ajuda=soMp4
         ? "Mostrando só containers MP4 (útil para achar Dolby Vision em MP4). OK tira o filtro."

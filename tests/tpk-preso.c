@@ -32,8 +32,9 @@ static int aberturas, paradas, posicao, busca, pausa;
 // Evento que o host emite durante o proprio hAbrir: 9 = EV_PRESO tardio da
 // sessao velha; 5 = descarte recusado (EV_ERRO -3), n vezes.
 static int abrirEvento, abrirVezes;
+static const char *urlEsperada = "http://test/movie";
 static void abrir(const char *u,const char *c) {
-  (void)c;assert(!strcmp(u,"http://test/movie"));aberturas++;
+  (void)c;assert(!strcmp(u,urlEsperada));aberturas++;
   if (abrirVezes > 0) { abrirVezes--; nv_tpk_video_evento(abrirEvento, abrirEvento==5?-3:-1, 0); }
 }
 static void parar(void) { paradas++; }
@@ -158,5 +159,15 @@ int main(void) {
   assert(aberturas==antes && paradas==stops);
   video_buscar(3500);assert(!video_terminou() && busca==3500000);
   video_parar();
+  // P2P local tolera oscilacoes de peers ate TPK_PRESO_P2P_MS (45 s),
+  // mantendo 15 s se a consulta de posicao estiver travada (firmware preso).
+  urlEsperada = "http://127.0.0.1:43210/stream/abc";
+  video_definir_reconexao(1);video_tocar(urlEsperada);prontoHost();
+  posicao=120000;passo(1);stops=paradas;
+  passo(20000);assert(paradas==stops && !video_reconectando());
+  passo(24000);assert(paradas==stops && !video_reconectando());
+  passo(2000);assert(paradas==stops+1 && video_reconectando()==1);
+  video_parar();
+  urlEsperada = "http://test/movie";
   puts("ok: pause/buffer/seek, bounded recovery, EOS cancels reconnect");
 }

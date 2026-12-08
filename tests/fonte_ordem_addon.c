@@ -82,9 +82,11 @@ int main(void) {
   melhorFolha = 0; const int promovida[] = {0,5,2,4,1,3};
   conferir(promovida, 6);
   modo = 1; conferir(addon, 6);
-  // Nem melhor fonte nem StreamFit podem retirar uma fonte da ordem do addon.
+  // BestCine: "Melhor para esta TV" fica destacada no topo; abaixo dela,
+  // a ordem do addon e preservada (sem StreamFit retirar fontes da ordem).
   melhorFolha = 2; fitAtualizar(); fitClasses[4] = SF_PESADA;
-  conferir(addon, 6);
+  const int addonPromovida[] = {2,3,4,5,0,1};
+  conferir(addonPromovida, 6);
   filtro = 1; const int apenasA[] = {3,4,5}; conferir(apenasA, 3);
   soMp4 = 1; const int mp4A[] = {3,4}; conferir(mp4A, 2);
   soMp4 = 0; filtro = 0; melhorFolha = -1; fitClasses[4] = SF_DESCONHECIDA;
