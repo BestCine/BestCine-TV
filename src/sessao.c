@@ -801,14 +801,17 @@ char *sessao_rpc(const char *funcao, const char *corpoJson, int *status) {
   if (bcAtiva) {
     char tok[TOKMAX];
     char *resp;
-    int st = 0, precisa, temR;
-    if (!nvAtiva || !nvSyncRpcPermitida(funcao)) return NULL;
+    int st = 0, precisa, temR, ativa;
+    if (!nvSyncRpcPermitida(funcao)) return NULL;
     pthread_mutex_lock(&tokTrava);
-    precisa = nvVencidoEm(30) && nvRenovar[0];
+    ativa = nvAtiva && nvAcesso[0] != 0;
+    precisa = ativa && nvVencidoEm(30) && nvRenovar[0];
     pthread_mutex_unlock(&tokTrava);
+    if (!ativa) return NULL;
     if (precisa) {
       int stR = 0;
-      if (renovarNuvioToken(NULL, 30, &stR) < 0) { if (status) *status = stR; return NULL; }
+      int rr = renovarNuvioToken(NULL, 30, &stR);
+      if (rr <= 0) { if (status) *status = stR ? stR : 401; return NULL; }
     }
     pthread_mutex_lock(&tokTrava);
     snprintf(tok, sizeof tok, "%s", nvAtiva ? nvAcesso : "");
@@ -817,14 +820,15 @@ char *sessao_rpc(const char *funcao, const char *corpoJson, int *status) {
     if (!tok[0]) return NULL;
     snprintf(caminho, sizeof caminho, "/rest/v1/rpc/%s", funcao);
     resp = nuvem_post(caminho, corpoJson, tok, &st);
-    if (st == 401 && temR) {
+    if ((st == 401 || st == 403) && temR) {
       int rr, stR = 0;
       free(resp);
       rr = renovarNuvioToken(tok, 30, &stR);
-      if (rr <= 0) { apagar(tok, sizeof tok); if (status) *status = rr < 0 ? stR : 401; return NULL; }
+      if (rr <= 0) { apagar(tok, sizeof tok); if (status) *status = rr < 0 ? stR : (stR ? stR : st); return NULL; }
       pthread_mutex_lock(&tokTrava);
       snprintf(tok, sizeof tok, "%s", nvAtiva ? nvAcesso : "");
       pthread_mutex_unlock(&tokTrava);
+      if (!tok[0]) return NULL;
       resp = nuvem_post(caminho, corpoJson, tok, &st);
     }
     apagar(tok, sizeof tok);

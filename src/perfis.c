@@ -23,7 +23,9 @@ int ajustes_addons_do_principal(void);
 #include "jsw.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <time.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -64,6 +66,7 @@ void perfis_invalidar_sessao(void) {
 
 #define ARQ_ATIVO "perfil.txt"
 #define ARQ_LISTA "perfis.txt"
+#define ARQ_PINS  "perfil-pins.txt"
 
 static ContaPerfil lista[CONTA_PERFIL_MAX];
 static int n;
@@ -88,13 +91,25 @@ static int gravado;        // 1 quando perfil.txt existia no arranque
 // Existing isolated fixtures omit sessao.c. A complete app always captures
 // both fields locally, without refreshing or doing HTTP on the UI thread.
 #if defined(__APPLE__) && (defined(__GNUC__) || defined(__clang__))
-// This producer must keep its epoch definitions strong. Import only the two
-// optional session helpers; Mach-O needs weak_import for an absent provider.
+// This producer must keep its epoch definitions strong. Import only the
+// optional session/network/crypto helpers; Mach-O needs weak_import for absent providers.
 extern int sessao_identidade_local_copiar(char *, size_t, char *, size_t) __attribute__((weak_import));
 extern void sessao_token_recusado(const char *) __attribute__((weak_import));
+extern int sessao_bc_ativa(void) __attribute__((weak_import));
+extern int sessao_nuvio_ativa(void) __attribute__((weak_import));
+extern int nuvem_supabase_pronta(void) __attribute__((weak_import));
+extern const char *nuvem_ultimo_erro(void) __attribute__((weak_import));
+extern void dados_sincronizar_logo(void) __attribute__((weak_import));
+extern void admin_sha256_hex(const unsigned char *, unsigned long, char *) __attribute__((weak_import));
 #elif defined(__GNUC__) || defined(__clang__)
 #pragma weak sessao_identidade_local_copiar
 #pragma weak sessao_token_recusado
+#pragma weak sessao_bc_ativa
+#pragma weak sessao_nuvio_ativa
+#pragma weak nuvem_supabase_pronta
+#pragma weak nuvem_ultimo_erro
+#pragma weak dados_sincronizar_logo
+extern void admin_sha256_hex(const unsigned char *, unsigned long, char *) __attribute__((weak));
 #endif
 typedef struct {
   uint64_t sessao;
@@ -565,10 +580,156 @@ PerfilAcao perfis_acao(int i) {
   return lista[i].temPin ? PERFIL_ACAO_PIN : PERFIL_ACAO_ENTRAR;
 }
 
+static void pinCacheDerivar(const char *salHex, int indice, const char *pin, char hashOut[65]) {
+  char buf[200], cur[65];
+  int i;
+  snprintf(buf, sizeof buf, "bc_pin_v1:%d:%s:%s", indice, salHex ? salHex : "", pin ? pin : "");
+  admin_sha256_hex((const unsigned char *)buf, (unsigned long)strlen(buf), cur);
+  memset(buf, 0, sizeof buf);
+  for (i = 1; i < 256; i++) {
+    snprintf(buf, sizeof buf, "%s:%s", cur, salHex ? salHex : "");
+    admin_sha256_hex((const unsigned char *)buf, (unsigned long)strlen(buf), cur);
+  }
+  memset(buf, 0, sizeof buf);
+  memcpy(hashOut, cur, 65);
+  memset(cur, 0, sizeof cur);
+}
+
+static int pinCacheIgualCT(const char *a, const char *b) {
+  unsigned char d = 0;
+  int i;
+  if (!a || !b || strlen(a) != 64 || strlen(b) != 64) return 0;
+  for (i = 0; i < 64; i++) d |= (unsigned char)(a[i] ^ b[i]);
+  return d == 0;
+}
+
+static void pinCacheSalNovo(int indice, char salHex[33]) {
+  static const char H[] = "0123456789abcdef";
+  unsigned char sal[16];
+  int i;
+  unsigned long long t = (unsigned long long)time(NULL) * 2654435761ULL ^
+                         (unsigned long long)(uintptr_t)salHex ^
+                         ((unsigned long long)(unsigned)indice << 24);
+  for (i = 0; i < 16; i++) {
+    t = t * 6364136223846793005ULL + 1442695040888963407ULL;
+    sal[i] = (unsigned char)(t >> 33);
+    salHex[i * 2] = H[sal[i] >> 4];
+    salHex[i * 2 + 1] = H[sal[i] & 15];
+  }
+  salHex[32] = 0;
+}
+
+static void pinCacheGravar(int indice, const char *pin, int remover) {
+  char *ant, out[2048];
+  size_t w = 0;
+  if (!admin_sha256_hex || indice <= 0) return;
+  if (!remover && (!pin || !*pin)) return;
+  ant = dados_ler(ARQ_PINS);
+  if (ant) {
+    const char *p = ant;
+    while (*p && w + 128 < sizeof out) {
+      char num[16], sal[40], hh[80];
+      int idx;
+      campo(&p, num, sizeof num);
+      campo(&p, sal, sizeof sal);
+      campo(&p, hh, sizeof hh);
+      while (*p == '\n' || *p == '\r') p++;
+      idx = atoi(num);
+      if (idx <= 0 || idx == indice || strlen(sal) != 32 || strlen(hh) != 64) continue;
+      w += (size_t)snprintf(out + w, sizeof out - w, "%d\t%s\t%s\n", idx, sal, hh);
+    }
+    free(ant);
+  }
+  if (!remover && w + 128 < sizeof out) {
+    char sal[33], hh[65];
+    pinCacheSalNovo(indice, sal);
+    pinCacheDerivar(sal, indice, pin, hh);
+    w += (size_t)snprintf(out + w, sizeof out - w, "%d\t%s\t%s\n", indice, sal, hh);
+    memset(hh, 0, sizeof hh);
+  }
+  if (w == 0) {
+    dados_apagar(ARQ_PINS);
+  } else {
+    out[w] = 0;
+    dados_gravar(ARQ_PINS, out);
+  }
+  if (dados_sincronizar_logo) dados_sincronizar_logo();
+}
+
+// 1 = confere, 0 = PIN diferente do cache, -1 = sem cache local para este perfil.
+static int pinCacheConferir(int indice, const char *pin) {
+  char *ant;
+  const char *p;
+  if (!admin_sha256_hex || indice <= 0 || !pin || !*pin) return -1;
+  ant = dados_ler(ARQ_PINS);
+  if (!ant) return -1;
+  for (p = ant; *p; ) {
+    char num[16], sal[40], hh[80];
+    int idx;
+    campo(&p, num, sizeof num);
+    campo(&p, sal, sizeof sal);
+    campo(&p, hh, sizeof hh);
+    while (*p == '\n' || *p == '\r') p++;
+    idx = atoi(num);
+    if (idx == indice && strlen(sal) == 32 && strlen(hh) == 64) {
+      char calc[65];
+      int ok;
+      pinCacheDerivar(sal, indice, pin, calc);
+      ok = pinCacheIgualCT(calc, hh);
+      memset(calc, 0, sizeof calc);
+      free(ant);
+      return ok ? 1 : 0;
+    }
+  }
+  free(ant);
+  return -1;
+}
+
+static int pinRespostaInterpretar(const char *r, int *retryAfterOut) {
+  const char *p, *elem;
+  char b[16];
+  if (retryAfterOut) *retryAfterOut = 0;
+  if (!r || !*r) return 0;
+  p = r;
+  while (*p && (unsigned char)*p <= ' ') p++;
+  // Resposta atual do Supabase: [{"unlocked":true,"retry_after_seconds":0}]
+  // ou {"unlocked":true,"retry_after_seconds":0}.
+  elem = (*p == '[') ? js_raiz_array(p) : (*p == '{' ? p : NULL);
+  if (elem) {
+    const char *ef = js_fim(elem);
+    if (js_bruto(elem, ef, "unlocked", b, sizeof b)) {
+      if (retryAfterOut) *retryAfterOut = (int)js_num(elem, ef, "retry_after_seconds", 0);
+      return strcmp(b, "true") == 0;
+    }
+  }
+  // Fallback legado/testes: booleano simples `true` / `false`.
+  return strncmp(p, "true", 4) == 0;
+}
+
 int perfis_verificar_pin(int indice, const char *pin) {
   Jsw w;
   char *r;
-  int st = 0, ok = 0;
+  int st = 0, ok = 0, retryAfter = 0;
+  int bcAt = (sessao_bc_ativa != NULL) ? sessao_bc_ativa() : 0;
+  int nvAt = (sessao_nuvio_ativa != NULL) ? sessao_nuvio_ativa() : 1;
+  int supaOk = (nuvem_supabase_pronta != NULL) ? nuvem_supabase_pronta() : 1;
+
+  // Em BestCine TV sem Conta Nuvio conectada, nao mente "Sem conexao":
+  // usa o cache local (hash SHA-256 com sal) se ja destravou nesta TV,
+  // senao informa explicitamente que a Conta Nuvio esta desconectada (-2).
+  if (bcAt && !nvAt) {
+    int local = pinCacheConferir(indice, pin ? pin : "");
+    if (local >= 0) {
+      printf("[perfis] verify_profile_pin: perfil=%d Conta Nuvio desconectada -> cache local=%d\n",
+             indice, local);
+      fflush(stdout);
+      return local;
+    }
+    printf("[perfis] verify_profile_pin: perfil=%d Conta Nuvio desconectada (sem cache local)\n", indice);
+    fflush(stdout);
+    return -2;
+  }
+
   jsw_iniciar(&w);
   jsw_obj_ini(&w);
   jsw_ci(&w, "p_profile_id", indice);
@@ -576,15 +737,40 @@ int perfis_verificar_pin(int indice, const char *pin) {
   jsw_obj_fim(&w);
   r = sessao_rpc("verify_profile_pin", jsw_texto_final(&w), &st);
   jsw_livre(&w);
-  // TRES respostas e nao duas. "Nao consegui perguntar" nao e "voce errou": com
-  // dois valores, uma TV sem rede acusava a pessoa de errar o PIN que ela
-  // digitou certo — e a tela ate tinha o aviso de conexao, so que inalcancavel.
-  if (!r || st < 200 || st >= 300) { free(r); return -1; }
-  // A RPC devolve um booleano; aceitar so o HTTP 200 deixaria passar um PIN
-  // errado, que responde 200 com `false`.
-  ok = (strstr(r, "true") != NULL);
+  // Respostas: 1 aceito, 0 PIN incorreto, -1 erro de rede/HTTP,
+  // -2 Conta Nuvio desconectada, -3 bloqueio temporario (retry_after_seconds).
+  if (!r || st < 200 || st >= 300) {
+    const char *errTxt = (nuvem_ultimo_erro && nuvem_ultimo_erro()[0]) ? nuvem_ultimo_erro() : "-";
+    printf("[perfis] verify_profile_pin falhou: perfil=%d http=%d bc=%d nv=%d supa=%d erro=%s\n",
+           indice, st, bcAt, nvAt, supaOk, errTxt);
+    fflush(stdout);
+    free(r);
+    if (bcAt) {
+      int nvDepois = (sessao_nuvio_ativa != NULL) ? sessao_nuvio_ativa() : 0;
+      int local = pinCacheConferir(indice, pin ? pin : "");
+      if (local >= 0) {
+        printf("[perfis] verify_profile_pin: perfil=%d fallback cache local=%d\n", indice, local);
+        fflush(stdout);
+        return local;
+      }
+      if (!nvDepois) return -2;
+    }
+    return -1;
+  }
+  ok = pinRespostaInterpretar(r, &retryAfter);
   free(r);
-  return ok;
+  if (ok) {
+    if (bcAt) pinCacheGravar(indice, pin ? pin : "", 0);
+    return 1;
+  }
+  if (bcAt) pinCacheGravar(indice, NULL, 1);
+  if (retryAfter > 0) {
+    printf("[perfis] verify_profile_pin bloqueado temporariamente: perfil=%d retry_after=%ds\n",
+           indice, retryAfter);
+    fflush(stdout);
+    return -3;
+  }
+  return 0;
 }
 
 void perfis_esquecer(void) {
@@ -603,6 +789,7 @@ void perfis_esquecer(void) {
   // anterior e as URLs dos avatares delas — deixa-lo no aparelho faria a tela
   // de escolha da proxima conta abrir mostrando a familia da conta passada.
   dados_apagar(ARQ_LISTA);
+  dados_apagar(ARQ_PINS);
   printf("[perfis] perfis esquecidos (saiu da conta)\n");
 }
 

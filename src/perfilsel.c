@@ -206,11 +206,11 @@ static float animPin;            // 0..1: o veu e o teclado do PIN
 // Estado do PIN: -1 = nenhum perfil pedindo PIN.
 static char pin[PS_PIN_MAX + 1];
 static int pinFoco;              // indice na grade 3x4; ver PS_PIN_*
-static int pinErrado, pinRede;
+static int pinErrado, pinRede, pinSemNuvio, pinLimite;
 static float pinTremor;          // s left of the wrong-PIN shake (#289)
 static pthread_t fioPin;
 static int verificando;
-static _Atomic int resultadoPin; // 0 pendente, 1 ok, -1 PIN incorreto, -2 rede
+static _Atomic int resultadoPin; // 0 pendente, 1 ok, -1 PIN incorreto, -2 rede, -3 sem Conta Nuvio, -4 limite
 static _Atomic unsigned pinGeracao;
 typedef struct { unsigned geracao; int slot, indice; char valor[PS_PIN_MAX + 1]; } PinTarefa;
 
@@ -822,6 +822,8 @@ void perfilsel_iniciar(void) {
   pinFoco = PS_PIN_INICIO;
   pinErrado = 0;
   pinRede = 0;
+  pinSemNuvio = 0;
+  pinLimite = 0;
   verificando = 0;
   animEntrada = 0.0f;
   animPin = 0.0f;
@@ -866,7 +868,8 @@ static void *fioVerificar(void *u) {
   // lugar nenhum deste arquivo, e nao pode passar a haver.
   memset(t->valor, 0, sizeof t->valor);
   if (t->geracao == atomic_load(&pinGeracao) && pinDe == t->slot && verificando)
-    atomic_store(&resultadoPin, v > 0 ? 1 : (v < 0 ? -2 : -1));
+    atomic_store(&resultadoPin,
+                 v > 0 ? 1 : (v == 0 ? -1 : (v == -2 ? -3 : (v == -3 ? -4 : -2))));
   free(t);
   return NULL;
 }
@@ -892,7 +895,7 @@ static void escolher(int i) {
   p = perfis_item(i);
   switch (perfis_acao(i)) {
     case PERFIL_ACAO_PIN:
-      pinDe = i; pin[0] = 0; pinFoco = PS_PIN_INICIO; pinErrado = pinRede = 0;
+      pinDe = i; pin[0] = 0; pinFoco = PS_PIN_INICIO; pinErrado = pinRede = pinSemNuvio = pinLimite = 0;
       return;
     case PERFIL_ACAO_ENTRAR:
       if (p) perfis_definir_ativo(p->indice);
@@ -914,7 +917,7 @@ static void pinVerificar(void) {
   t->geracao = atomic_load(&pinGeracao); t->slot = pinDe; t->indice = p->indice;
   snprintf(t->valor, sizeof t->valor, "%s", pin);
   verificando = 1;
-  pinErrado = pinRede = 0;
+  pinErrado = pinRede = pinSemNuvio = pinLimite = 0;
   atomic_store(&resultadoPin, 0);
   if (pthread_create(&fioPin, NULL, fioVerificar, t) == 0) pthread_detach(fioPin);
   else { memset(t->valor, 0, sizeof t->valor); free(t); verificando = 0; pinRede = 1; }
@@ -925,7 +928,7 @@ static void pinDigito(int digito) {
   size_t z = strlen(pin);
   if (z >= PS_PIN_LEN) return;
   pin[z] = (char)('0' + digito); pin[z + 1] = 0;
-  pinErrado = pinRede = 0;
+  pinErrado = pinRede = pinSemNuvio = pinLimite = 0;
   if (z + 1 == PS_PIN_LEN) pinVerificar();
 }
 
@@ -933,12 +936,12 @@ static void eventoPin(SDL_Keycode k) {
   if (verificando) {
     if (k == SDLK_AC_BACK || k == SDLK_ESCAPE) {
       atomic_fetch_add(&pinGeracao, 1); atomic_store(&resultadoPin, 0);
-      verificando = 0; pinRede = 0; pinErrado = 0;
+      verificando = 0; pinRede = 0; pinErrado = 0; pinSemNuvio = 0; pinLimite = 0;
     }
     return;
   }
   if (k == SDLK_AC_BACK || k == SDLK_ESCAPE) {
-    if (pin[0]) { pin[strlen(pin) - 1] = 0; pinErrado = pinRede = 0; }
+    if (pin[0]) { pin[strlen(pin) - 1] = 0; pinErrado = pinRede = pinSemNuvio = pinLimite = 0; }
     else pinDe = -1;
     return;
   }
@@ -946,7 +949,7 @@ static void eventoPin(SDL_Keycode k) {
   if (k >= SDLK_0 && k <= SDLK_9) { pinDigito((int)(k - SDLK_0)); return; }
   if (k >= SDLK_KP_1 && k <= SDLK_KP_9) { pinDigito((int)(k - SDLK_KP_1) + 1); return; }
   if (k == SDLK_KP_0) { pinDigito(0); return; }
-  if (k == SDLK_BACKSPACE) { if (pin[0]) { pin[strlen(pin) - 1] = 0; pinErrado = pinRede = 0; } return; }
+  if (k == SDLK_BACKSPACE) { if (pin[0]) { pin[strlen(pin) - 1] = 0; pinErrado = pinRede = pinSemNuvio = pinLimite = 0; } return; }
   if (k == SDLK_LEFT) {
     if (pinFoco % PS_TECLA_COLS > 0 && pinFoco - 1 != PS_PIN_VAZIO) pinFoco--;
     return;
@@ -1208,6 +1211,12 @@ void perfilsel_atualizar(float dt, Uint32 agora) {
       memset(pin, 0, sizeof pin);
       pinDe = -1;
       concluido = 1;
+    } else if (resultado == -3) {
+      pinSemNuvio = 1;
+      memset(pin, 0, sizeof pin);
+    } else if (resultado == -4) {
+      pinLimite = 1;
+      memset(pin, 0, sizeof pin);
     } else if (resultado == -2) {
       pinRede = 1;
       memset(pin, 0, sizeof pin);
@@ -1455,9 +1464,11 @@ static void desenhaPin(void) {
 
   { const char *aviso = NULL;
     int cr = 236, cg = 108, cb = 108;
-    if (verificando)   { aviso = "verificando…"; cr = 200; cg = 202; cb = 210; }
-    else if (pinRede)  { aviso = "Sem conexão. Tente novamente."; cg = 150; cb = 150; }
-    else if (pinErrado){ aviso = "PIN incorreto"; }
+    if (verificando)      { aviso = "verificando…"; cr = 200; cg = 202; cb = 210; }
+    else if (pinSemNuvio) { aviso = "Conta Nuvio desconectada. Reconecte em Ajustes."; cr = 245; cg = 178; cb = 92; }
+    else if (pinLimite)   { aviso = "Muitas tentativas. Aguarde um momento e tente novamente."; cr = 245; cg = 178; cb = 92; }
+    else if (pinRede)     { aviso = "Sem conexão. Tente novamente."; cg = 150; cb = 150; }
+    else if (pinErrado)   { aviso = "PIN incorreto"; }
     if (aviso) {
       TxtLinha l = txt_linha(TXT_BODY, aviso, cr, cg, cb, 255);
       txt_desenhar_alpha(l, (NV_TELA_W - l.w) * 0.5f, 486.0f, a);

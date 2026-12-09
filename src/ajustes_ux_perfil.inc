@@ -166,7 +166,7 @@ static void *admTrabalho(void *u) {
   int v = perfis_verificar_pin(admIdx, admPin);
   (void)u;
   memset(admPin, 0, sizeof admPin);
-  atomic_store(&admEstado, v > 0 ? 2 : (v == 0 ? 3 : 4));
+  atomic_store(&admEstado, v > 0 ? 2 : (v == 0 ? 3 : (v == -2 ? 5 : (v == -3 ? 6 : 4))));
   return NULL;
 }
 
@@ -225,7 +225,13 @@ static void pfRecolher(void) {
   atomic_store(&admEstado, 0);
   if (!pfPend || admPerfil != perfis_ativo()) { pfPend = PA_NADA; return; }
   if (e == 2) { pfAdminOk = perfis_ativo(); pfExecutar(); }
-  else { pfPend = PA_NADA; uxNotificar(e == 3 ? "PIN incorreto" : "Sem conexão para conferir o PIN."); }
+  else {
+    pfPend = PA_NADA;
+    uxNotificar(e == 3 ? "PIN incorreto"
+              : e == 5 ? "Conta Nuvio desconectada. Reconecte em Ajustes."
+              : e == 6 ? "Muitas tentativas. Aguarde um momento e tente novamente."
+                       : "Sem conexão para conferir o PIN.");
+  }
 }
 
 // Chamado a cada quadro dos Ajustes: o bloqueio de perfil infantil nunca depende
