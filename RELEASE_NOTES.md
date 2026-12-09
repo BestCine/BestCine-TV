@@ -1,16 +1,25 @@
-## 📺 BestCine TV v1.1.23 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.24 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.23)
-- **Correção definitiva do erro “Sem Conexão” ao entrar em perfis com senha (PIN) em Smart TVs:**
-  - Corrigido o truncamento do cabeçalho de autenticação JWT (`cabAut` ampliado de 1300 para 3100 bytes) nas requisições de verificação de PIN e consultas à nuvem, que fazia TVs Samsung Tizen, LG webOS e Android TV falharem na validação de perfis protegidos por senha.
-  - Aprimorada a renovação automática de token de sessão (`sessao_rpc`) com verificação thread-safe e retentativa automática após renovação tanto em HTTP `401` quanto em `403`.
-  - Leitura precisa da resposta JSON da verificação de PIN (`unlocked` e `retry_after_seconds`), com mensagens claras na tela quando a Conta Nuvio estiver desconectada ou quando houver bloqueio temporário por excesso de tentativas.
-  - Adicionado cache local seguro com hash SHA-256 com sal para perfis já validados na TV (permitindo destravar mesmo em oscilações momentâneas de rede, sempre limpo automaticamente em caso de PIN incorreto online ou ao sair da conta).
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.24)
+- **Correção de tela preta com áudio em filmes widescreen/4:3 na LG webOS 3.x (ex.: webOS 3.5):**
+  - Em TVs LG com **webOS 3.x**, filmes com proporção diferente de 16:9 no modo **Original** (como 2.39:1 `1920x800` ou 4:3) agora delegam o enquadramento ao `AcbAPI_setDisplayWindow` em tela cheia (`fullScreen=1`) quando não há recorte de zoom, evitando que `AcbAPI_setCustomDisplayWindow` apague o plano de vídeo mantendo apenas o som.
+  - Corrigida também a limpeza de cache de recorte ao voltar do modo **Zoom** para **Original**.
+- **Pesquisa na Biblioteca:**
+  - Novo botão **Buscar** na aba **Biblioteca** (Salvos / Coleção) para filtrar filmes e séries favoritados pelo teclado da TV (sem sensibilidade a acentos ou maiúsculas).
+- **Sugestões automáticas na Pesquisa:**
+  - Nova faixa **Sugestões** navegável pelo controle remoto (D-pad) combinando histórico recente, catálogo local e sugestões do TMDB enquanto digita.
+  - Clicar em um item de **Buscas recentes** abre os resultados diretamente sem exibir sugestões desnecessárias.
+- **Tradução de comentários do Trakt:**
+  - Ao abrir comentários do Trakt na tela de detalhes, pressionar **OK** alterna entre **Traduzir para PT-BR** e **Ver original**, com cache em memória.
+- **Sincronização de Canais Favoritos na conta:**
+  - Os canais favoritos do guia de TV agora sincronizam automaticamente em segundo plano com a sua conta BestCine em formato compatível com o aplicativo **BestCine** de PC e celular.
+- **Melhoria nos Jogos de hoje:**
+  - Ao abrir um canal diretamente por um card de transmissão em **Jogos de hoje**, o guia passa a focar o canal no seu grupo correspondente, mantendo a navegação por **CH+ / CH-** consistente.
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões de **Trakt**, **Simkl** e **Conta Nuvio** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 

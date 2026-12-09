@@ -78,6 +78,8 @@
 #include "perfisessao.h"
 #include "marco.h"
 #include "js.h"
+#include "jsw.h"
+#include "nuvem.h"
 #include "gfx.h"
 #include "text.h"
 #include "tex_cache.h"
@@ -736,37 +738,65 @@ static int  favOrd[G_MAX_FAV];  static int nFavOrd;   // indices em canais[]
 
 // Chave estavel para canais BestCine TV: o servidor emite `bestcine_tv_<index>`
 // (indice numerico volatil que muda quando a lista e atualizada). Guardamos
-// `bcname:<nome normalizado>` para que os favoritos sobrevivam a atualizacoes
-// da lista e do aplicativo.
+// `bc_ch::<grupo>::<nome>` (mesmo formato do BestCine PC/Celular para sync
+// cross-device) com compatibilidade total ao formato legado `bcname:<nome>`.
+static void favNormParte(const char *src, char *dst, size_t n) {
+  size_t w = 0;
+  int esp = 0;
+  if (!n) return;
+  dst[0] = 0;
+  if (!src) return;
+  while (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n') src++;
+  for (; *src && w + 1 < n; src++) {
+    unsigned char ch = (unsigned char)*src;
+    if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+      esp = 1;
+      continue;
+    }
+    if (esp && w > 0) {
+      if (w + 2 >= n) break;
+      dst[w++] = ' ';
+    }
+    esp = 0;
+    if (ch >= 'A' && ch <= 'Z') ch = (unsigned char)(ch - 'A' + 'a');
+    dst[w++] = (char)ch;
+  }
+  dst[w] = 0;
+}
+
+static int favExtrairNomeEstavel(const char *id, char *dst, size_t n) {
+  if (!id || !dst || !n) return 0;
+  dst[0] = 0;
+  if (!strncmp(id, "bc_ch::", 7)) {
+    const char *rest = id + 7;
+    const char *sep = strstr(rest, "::");
+    const char *nome = sep ? sep + 2 : rest;
+    favNormParte(nome, dst, n);
+    return dst[0] != 0;
+  }
+  if (!strncmp(id, "bcname:", 7)) {
+    favNormParte(id + 7, dst, n);
+    return dst[0] != 0;
+  }
+  return 0;
+}
+
 static void favIdEstavel(const GCanal *c, char *dst, size_t n) {
   if (!n) return;
   dst[0] = 0;
   if (!c) return;
   if (c->id && !strncmp(c->id, "bestcine_tv_", 12) && c->nome && c->nome[0]) {
-    const char *p = c->nome;
-    size_t w = 0;
-    int esp = 0;
-    if (n > 7) {
-      memcpy(dst, "bcname:", 7);
-      w = 7;
+    char nomeN[96], grpN[64];
+    const char *grpRaw = (c->cat >= 0 && c->cat < nCats && cats[c->cat].nome)
+        ? cats[c->cat].nome
+        : (c->grupoOriginal ? c->grupoOriginal : "");
+    favNormParte(c->nome, nomeN, sizeof nomeN);
+    favNormParte(grpRaw, grpN, sizeof grpN);
+    if (nomeN[0]) {
+      if (grpN[0]) snprintf(dst, n, "bc_ch::%s::%s", grpN, nomeN);
+      else snprintf(dst, n, "bcname:%s", nomeN);
+      return;
     }
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    for (; *p && w + 1 < n; p++) {
-      unsigned char ch = (unsigned char)*p;
-      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
-        esp = 1;
-        continue;
-      }
-      if (esp && w > 7) {
-        if (w + 2 >= n) break;
-        dst[w++] = ' ';
-      }
-      esp = 0;
-      if (ch >= 'A' && ch <= 'Z') ch = (unsigned char)(ch - 'A' + 'a');
-      dst[w++] = (char)ch;
-    }
-    dst[w] = 0;
-    if (w > 7) return;
   }
   if (c->id) snprintf(dst, n, "%s", c->id);
 }
@@ -775,18 +805,27 @@ static const char *chaveDo(const GCanal *c) {
   return c->fonte >= 0 && c->fonte < nLtvF ? ltvF[c->fonte].chave : "";
 }
 static int favIndiceCanal(const GCanal *c) {
-  int i;
+  int i, fallback = -1;
   const char *ch = chaveDo(c);
-  char estavel[128];
+  char estavel[128], nomeN[96], candNome[96];
   favIdEstavel(c, estavel, sizeof estavel);
+  favNormParte(c && c->nome ? c->nome : "", nomeN, sizeof nomeN);
   for (i = 0; i < nFav; i++) {
+    if (!strncmp(fav[i].id, "bc_ch::", 7)) {
+      if (!strcmp(fav[i].id, estavel)) return i;
+      if (fallback < 0 && nomeN[0] && favExtrairNomeEstavel(fav[i].id, candNome, sizeof candNome) &&
+          !strcmp(candNome, nomeN)) fallback = i;
+      continue;
+    }
     if (!strncmp(fav[i].id, "bcname:", 7)) {
       if (!strcmp(fav[i].id, estavel)) return i;
+      if (fallback < 0 && nomeN[0] && favExtrairNomeEstavel(fav[i].id, candNome, sizeof candNome) &&
+          !strcmp(candNome, nomeN)) fallback = i;
       continue;
     }
     if (!strcmp(fav[i].id, c->id) && (!fav[i].chave[0] || !strcmp(fav[i].chave, ch))) return i;
   }
-  return -1;
+  return fallback;
 }
 static int favIndice(const char *id) {
   for (int i = 0; i < nFav; i++) if (!strcmp(fav[i].id, id)) return i;
@@ -871,6 +910,225 @@ static void favAplicar(void) {
 }
 
 static void vistaMontar(void);
+
+// --- Sincronizacao de favoritos de TV com a conta BestCine (/api/app/tv-favorites) ---
+static pthread_mutex_t favNuvemTrava = PTHREAD_MUTEX_INITIALIZER;
+static unsigned favNuvemGeracao = 1;
+static int favNuvemPullEmVoo = 0;
+static int favNuvemPronto = 0;
+static int favNuvemHasRemote = 0;
+static char favNuvemTokenSync[96];
+static char favNuvemRem[G_MAX_FAV][128];
+static int favNuvemRemN = 0;
+
+typedef struct {
+  unsigned geracao;
+  char tok[96];
+  char url[420];
+} FavPullArg;
+
+typedef struct {
+  char tok[96];
+  char url[420];
+  char *corpo;
+} FavPushArg;
+
+static void *favNuvemPushFio(void *u) {
+  FavPushArg *arg = (FavPushArg *)u;
+  char authCab[128];
+  const char *cab[4];
+  int st = 0;
+  char *resp;
+  if (!arg) return NULL;
+  snprintf(authCab, sizeof authCab, "Authorization: Bearer %s", arg->tok);
+  cab[0] = authCab;
+  cab[1] = "Accept: application/json";
+  cab[2] = "Cache-Control: no-store";
+  cab[3] = NULL;
+  resp = rede_postar_st(arg->url, 15, cab, arg->corpo ? arg->corpo : "{}", &st);
+  free(resp);
+  free(arg->corpo);
+  memset(arg->tok, 0, sizeof arg->tok);
+  free(arg);
+  return NULL;
+}
+
+static void favNuvemPushDisparar(const char *modo) {
+  char tok[96];
+  const char *base = nuvem_bestcine_url();
+  Jsw w;
+  FavPushArg *arg;
+  pthread_t th;
+  if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
+  if (strncmp(tok, "bc_", 3)) return;
+
+  jsw_iniciar(&w);
+  jsw_obj_ini(&w);
+  jsw_cs(&w, "mode", (modo && modo[0]) ? modo : "replace");
+  jsw_chave(&w, "favorites");
+  jsw_arr_ini(&w);
+  for (int i = 0; i < nFav; i++) {
+    if (!fav[i].id[0]) continue;
+    if (!strncmp(fav[i].id, "bestcine_tv_", 12)) continue;
+    jsw_str(&w, fav[i].id);
+  }
+  jsw_arr_fim(&w);
+  jsw_obj_fim(&w);
+  if (!jsw_texto_final(&w)) { jsw_livre(&w); return; }
+
+  arg = (FavPushArg *)calloc(1, sizeof *arg);
+  if (!arg) { jsw_livre(&w); return; }
+  snprintf(arg->tok, sizeof arg->tok, "%s", tok);
+  snprintf(arg->url, sizeof arg->url, "%s/api/app/tv-favorites", base);
+  arg->corpo = strdup(jsw_texto_final(&w));
+  jsw_livre(&w);
+  if (!arg->corpo) { free(arg); return; }
+
+  if (pthread_create(&th, NULL, favNuvemPushFio, arg) == 0) pthread_detach(th);
+  else { free(arg->corpo); free(arg); }
+}
+
+static void *favNuvemPullFio(void *u) {
+  FavPullArg *arg = (FavPullArg *)u;
+  const char *cab[3] = { "Accept: application/json", "Cache-Control: no-store", NULL };
+  int st = 0;
+  char *resp;
+  char lista[G_MAX_FAV][128];
+  int nL = 0, ok = 0, hasRemote = 0;
+  if (!arg) return NULL;
+  resp = rede_baixar_st(arg->url, 15, cab, &st);
+  if (resp && st >= 200 && st < 300) {
+    ok = strstr(resp, "\"ok\":true") != NULL || strstr(resp, "\"ok\": true") != NULL;
+    hasRemote = strstr(resp, "\"hasRemote\":true") != NULL || strstr(resp, "\"hasRemote\": true") != NULL;
+    if (ok) {
+      const char *p = js_array(resp, NULL, "favorites");
+      while (p && nL < G_MAX_FAV) {
+        if (*p == '"') {
+          if (js_cadeia(p, lista[nL], sizeof lista[nL]) && lista[nL][0]) nL++;
+          const char *fimStr = p + 1;
+          while (*fimStr && *fimStr != '"') {
+            if (*fimStr == '\\' && fimStr[1]) fimStr++;
+            fimStr++;
+          }
+          if (*fimStr == '"') fimStr++;
+          p = js_prox(fimStr);
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  free(resp);
+
+  pthread_mutex_lock(&favNuvemTrava);
+  if (arg->geracao == favNuvemGeracao && ok) {
+    favNuvemHasRemote = hasRemote;
+    favNuvemRemN = nL;
+    for (int i = 0; i < nL; i++) snprintf(favNuvemRem[i], sizeof favNuvemRem[i], "%s", lista[i]);
+    favNuvemPronto = 1;
+  }
+  favNuvemPullEmVoo = 0;
+  pthread_mutex_unlock(&favNuvemTrava);
+  memset(arg->tok, 0, sizeof arg->tok);
+  free(arg);
+  return NULL;
+}
+
+static void favNuvemPullDisparar(void) {
+  char tok[96], esc[200];
+  const char *base = nuvem_bestcine_url();
+  FavPullArg *arg;
+  pthread_t th;
+  if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
+  if (strncmp(tok, "bc_", 3)) return;
+
+  pthread_mutex_lock(&favNuvemTrava);
+  if (favNuvemPullEmVoo || !strcmp(favNuvemTokenSync, tok)) {
+    pthread_mutex_unlock(&favNuvemTrava);
+    return;
+  }
+  favNuvemPullEmVoo = 1;
+  unsigned ger = favNuvemGeracao;
+  pthread_mutex_unlock(&favNuvemTrava);
+
+  arg = (FavPullArg *)calloc(1, sizeof *arg);
+  if (!arg) {
+    pthread_mutex_lock(&favNuvemTrava);
+    favNuvemPullEmVoo = 0;
+    pthread_mutex_unlock(&favNuvemTrava);
+    return;
+  }
+  nuvem_url_escapar(tok, esc, sizeof esc);
+  arg->geracao = ger;
+  snprintf(arg->tok, sizeof arg->tok, "%s", tok);
+  snprintf(arg->url, sizeof arg->url, "%s/api/app/tv-favorites?token=%s", base, esc);
+  if (pthread_create(&th, NULL, favNuvemPullFio, arg) == 0) pthread_detach(th);
+  else {
+    pthread_mutex_lock(&favNuvemTrava);
+    favNuvemPullEmVoo = 0;
+    pthread_mutex_unlock(&favNuvemTrava);
+    free(arg);
+  }
+}
+
+static void favNuvemDrenar(void) {
+  char rem[G_MAX_FAV][128];
+  int nRem = 0, hasRemote = 0, pronto = 0;
+  char tok[96];
+
+  pthread_mutex_lock(&favNuvemTrava);
+  if (favNuvemPronto) {
+    pronto = 1;
+    favNuvemPronto = 0;
+    hasRemote = favNuvemHasRemote;
+    nRem = favNuvemRemN;
+    for (int i = 0; i < nRem; i++) snprintf(rem[i], sizeof rem[i], "%s", favNuvemRem[i]);
+  }
+  pthread_mutex_unlock(&favNuvemTrava);
+  if (!pronto) return;
+
+  if (!favLido) favLer();
+  int jaSincronizado = sessao_bc_token_copiar(tok, sizeof tok) && !strcmp(favNuvemTokenSync, tok);
+  if (tok[0]) snprintf(favNuvemTokenSync, sizeof favNuvemTokenSync, "%s", tok);
+
+  if (!hasRemote) {
+    if (nFav > 0) favNuvemPushDisparar("merge");
+    return;
+  }
+
+  if (nRem == 0 && !jaSincronizado && nFav > 0) {
+    favNuvemPushDisparar("merge");
+    return;
+  }
+
+  int tinhaExtraLocal = 0;
+  if (!jaSincronizado) {
+    for (int i = 0; i < nFav; i++) {
+      if (!fav[i].id[0] || !strncmp(fav[i].id, "bestcine_tv_", 12)) continue;
+      int achou = 0;
+      for (int j = 0; j < nRem; j++) if (!strcmp(fav[i].id, rem[j])) { achou = 1; break; }
+      if (!achou && nRem < G_MAX_FAV) {
+        snprintf(rem[nRem++], sizeof rem[0], "%s", fav[i].id);
+        tinhaExtraLocal = 1;
+      }
+    }
+  }
+
+  nFav = 0;
+  for (int i = 0; i < nRem && nFav < G_MAX_FAV; i++) {
+    fav[nFav].chave[0] = 0;
+    snprintf(fav[nFav].id, sizeof fav[nFav].id, "%s", rem[i]);
+    nFav++;
+  }
+  favGravar();
+  favAplicar();
+  nFavOrd = 0;
+  for (int i = 0; i < nCanais && nFavOrd < G_MAX_FAV; i++)
+    if (canais[i].fav) favOrd[nFavOrd++] = i;
+  vistaMontar();
+  if (tinhaExtraLocal) favNuvemPushDisparar("merge");
+}
+
 static void favAlternar(GCanal *c) {
   int i = favIndiceCanal(c);
   if (i >= 0) { memmove(&fav[i], &fav[i + 1], (size_t)(nFav - i - 1) * sizeof fav[0]); nFav--; c->fav = 0; }
@@ -880,6 +1138,7 @@ static void favAlternar(GCanal *c) {
     nFav++; c->fav = 1;
   }
   favGravar();
+  favNuvemPushDisparar("replace");
   nFavOrd = 0;
   for (i = 0; i < nCanais && nFavOrd < G_MAX_FAV; i++)
     if (canais[i].fav) favOrd[nFavOrd++] = i;
@@ -3120,6 +3379,7 @@ void guia_abrir(void) {
   focoValido();
   dicaTalvez();
   bcGradeAbrir();
+  favNuvemPullDisparar();
 }
 
 // O CANAL NO AR VEM PARA O GUIA. O app ja mandou o player encolher para o
@@ -4943,6 +5203,7 @@ void guia_atualizar(float dt, Uint32 agora) {
   int escolha=ajustes_guia_fonte();
   if(fonteAtual!=escolha) { fonteAtual=escolha; vistaMontar(); focoValido(); }
   drenarCarga();
+  favNuvemDrenar();
   // Configuracao mudou fora do guia (inclusive pull da conta): remove agora.
   for (int i = nLtvF - 1; i >= 0; i--)
     if (!chaveConfigurada(ltvF[i].chave)) guia_fonte_esquecer(ltvF[i].chave);
@@ -8002,6 +8263,12 @@ void guia_abrir_sessao(void) {
   categoriasPerfil = -1; categoriasSessao = 0; fonteAtual=-1;
   mapaPerfil = -999;
   glem_abrir_sessao();
+  pthread_mutex_lock(&favNuvemTrava);
+  favNuvemGeracao++;
+  favNuvemPronto = 0;
+  favNuvemRemN = 0;
+  favNuvemTokenSync[0] = 0;
+  pthread_mutex_unlock(&favNuvemTrava);
 }
 
 // Refresh retains the published source caches until replacements arrive.

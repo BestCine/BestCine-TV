@@ -9,7 +9,12 @@
 #include "plrui.h"
 #include "ponteiro.h"
 #include "rolagemtoque.h"
+#include "nuvem.h"
+#include "rede.h"
+#include "js.h"
 #include <math.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #define NV_ESCALA_TELA
@@ -84,11 +89,167 @@ float sinopse_bloco(TxtEstilo original, const char *texto, int r, int g, int b,
 
 // Copy metadata at open: a late catalog refresh cannot replace the text under
 // the reader or transfer it to another account/profile visit.
+#define SIN_TRAD_CACHE 32
+static struct { uint64_t hash; char *trad; } tradCache[SIN_TRAD_CACHE];
+static int tradCacheProx;
+static pthread_mutex_t tradTrava = PTHREAD_MUTEX_INITIALIZER;
+static unsigned tradGeracao = 1;
+static unsigned tradProntaGer = 0;
+static int tradProntaOk = 0;
+static char *tradProntaTexto = NULL;
+
+static uint64_t tradHashTexto(const char *s) {
+  uint64_t h = 14695981039346656037ULL;
+  if (!s) return h;
+  while (*s) { h ^= (unsigned char)*s++; h *= 1099511628211ULL; }
+  return h;
+}
+
+static const char *tradCacheBuscar(uint64_t h) {
+  for (int i = 0; i < SIN_TRAD_CACHE; i++)
+    if (tradCache[i].trad && tradCache[i].hash == h) return tradCache[i].trad;
+  return NULL;
+}
+
+static void tradCacheGuardar(uint64_t h, const char *t) {
+  if (!t || !t[0]) return;
+  for (int i = 0; i < SIN_TRAD_CACHE; i++) {
+    if (tradCache[i].trad && tradCache[i].hash == h) return;
+  }
+  free(tradCache[tradCacheProx].trad);
+  tradCache[tradCacheProx].hash = h;
+  tradCache[tradCacheProx].trad = strdup(t);
+  tradCacheProx = (tradCacheProx + 1) % SIN_TRAD_CACHE;
+}
+
+static const char *tradPulaEsp(const char *p) {
+  while (p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+  return p;
+}
+
+static char *tradInterpretarGoogle(const char *raw) {
+  const char *p, *fimOuter, *seg;
+  size_t cap = 512, len = 0;
+  char *out;
+  if (!raw || !raw[0]) return NULL;
+  p = tradPulaEsp(raw);
+  if (!p || *p != '[') return NULL;
+  p = tradPulaEsp(p + 1);
+  if (!p || *p != '[') return NULL;
+  fimOuter = js_fim(p);
+  if (!fimOuter || fimOuter <= p) return NULL;
+  out = (char *)malloc(cap);
+  if (!out) return NULL;
+  out[0] = 0;
+  seg = tradPulaEsp(p + 1);
+  while (seg && seg < fimOuter && *seg == '[') {
+    const char *fimSeg = js_fim(seg);
+    const char *q = tradPulaEsp(seg + 1);
+    if (q && *q == '"') {
+      char parte[2048];
+      if (js_cadeia(q, parte, sizeof parte) && parte[0]) {
+        size_t plen = strlen(parte);
+        if (len + plen + 2 >= cap) {
+          size_t ncap = (cap + plen + 256) * 2;
+          char *n = (char *)realloc(out, ncap);
+          if (!n) { free(out); return NULL; }
+          out = n; cap = ncap;
+        }
+        memcpy(out + len, parte, plen);
+        len += plen;
+        out[len] = 0;
+      }
+    }
+    if (!fimSeg || fimSeg <= seg) break;
+    seg = tradPulaEsp(fimSeg);
+    if (*seg == ',') seg = tradPulaEsp(seg + 1);
+    else break;
+  }
+  if (!len) { free(out); return NULL; }
+  return out;
+}
+
+typedef struct {
+  unsigned geracao;
+  char *texto;
+} TradArg;
+
+static void *tradFio(void *u) {
+  TradArg *arg = (TradArg *)u;
+  char *res = NULL;
+  if (!arg || !arg->texto) { free(arg); return NULL; }
+  {
+    // Traduz em blocos de ate ~900 bytes para suportar reviews longas do Trakt
+    const char *src = arg->texto;
+    size_t cap = strlen(src) * 2 + 512, len = 0;
+    char *acc = (char *)malloc(cap);
+    int ok = acc != NULL;
+    if (acc) acc[0] = 0;
+    while (ok && *src) {
+      size_t take = strlen(src);
+      char bloco[960], esc[3200], url[3600];
+      const char *cab[3] = { "Accept: application/json", "User-Agent: Mozilla/5.0", NULL };
+      int st = 0;
+      char *raw, *parte;
+      if (take > 900) {
+        take = 900;
+        while (take > 450 && src[take] != '\n' && src[take] != ' ') take--;
+        while (take > 0 && ((unsigned char)src[take] & 0xc0) == 0x80) take--;
+      }
+      if (!take) break;
+      memcpy(bloco, src, take);
+      bloco[take] = 0;
+      src += take;
+      while (*src == ' ') src++;
+      nuvem_url_escapar(bloco, esc, sizeof esc);
+      snprintf(url, sizeof url,
+               "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=pt-BR&dt=t&q=%s",
+               esc);
+      raw = rede_baixar_st(url, 12, cab, &st);
+      parte = (raw && st >= 200 && st < 300) ? tradInterpretarGoogle(raw) : NULL;
+      free(raw);
+      if (!parte) { ok = 0; break; }
+      {
+        size_t plen = strlen(parte);
+        if (len + plen + 4 >= cap) {
+          size_t ncap = (cap + plen + 256) * 2;
+          char *n = (char *)realloc(acc, ncap);
+          if (!n) { free(parte); ok = 0; break; }
+          acc = n; cap = ncap;
+        }
+        if (len > 0 && acc[len - 1] != '\n' && acc[len - 1] != ' ') acc[len++] = ' ';
+        memcpy(acc + len, parte, plen);
+        len += plen;
+        acc[len] = 0;
+      }
+      free(parte);
+    }
+    if (ok && acc && len > 0) res = acc;
+    else free(acc);
+  }
+
+  pthread_mutex_lock(&tradTrava);
+  if (arg->geracao == tradGeracao) {
+    free(tradProntaTexto);
+    tradProntaTexto = res;
+    tradProntaOk = res != NULL;
+    tradProntaGer = arg->geracao;
+  } else {
+    free(res);
+  }
+  pthread_mutex_unlock(&tradTrava);
+  free(arg->texto);
+  free(arg);
+  return NULL;
+}
+
 static struct {
   int aberta;
   uint64_t sessao;
-  char titulo[160], *texto, data[40];
+  char titulo[160], *texto, *textoOriginal, *textoTraduzido, data[40];
   int comentario, nota, curtidas, respostas, oculto, posicao, total;
+  int mostrandoTrad, traduzindo, erroTrad;
+  unsigned tradGer;
   float scroll, destino, max, pagina, passo;
   Uint32 tick;
   float largura, escala;
@@ -101,7 +262,13 @@ static struct {
 #endif
 } leitor;
 void sinopse_fechar(void) {
-  free(leitor.texto); free(leitor.linhas); memset(&leitor, 0, sizeof leitor);
+  pthread_mutex_lock(&tradTrava);
+  tradGeracao++;
+  free(tradProntaTexto); tradProntaTexto = NULL;
+  tradProntaGer = 0; tradProntaOk = 0;
+  pthread_mutex_unlock(&tradTrava);
+  free(leitor.textoOriginal); free(leitor.textoTraduzido); free(leitor.linhas);
+  memset(&leitor, 0, sizeof leitor);
 }
 int sinopse_comentario_aberto(void) { return sinopse_aberta() && leitor.comentario; }
 int sinopse_aberta(void) {
@@ -116,12 +283,87 @@ static void copiar(char *dst, size_t cap, const char *src) {
   }
   memcpy(dst, src, n); dst[n] = 0;
 }
+static void sinopseAplicarTexto(char *ptr) {
+  leitor.texto = ptr;
+  leitor.nLinhas = 0;
+  leitor.scroll = 0;
+  leitor.destino = 0;
+}
+static void sinopseAlternarTraducao(void) {
+  if (!leitor.comentario || leitor.oculto || leitor.traduzindo || !leitor.textoOriginal) return;
+  leitor.erroTrad = 0;
+  if (leitor.mostrandoTrad) {
+    leitor.mostrandoTrad = 0;
+    sinopseAplicarTexto(leitor.textoOriginal);
+    return;
+  }
+  if (leitor.textoTraduzido) {
+    leitor.mostrandoTrad = 1;
+    sinopseAplicarTexto(leitor.textoTraduzido);
+    return;
+  }
+  {
+    const char *cached = tradCacheBuscar(tradHashTexto(leitor.textoOriginal));
+    if (cached) {
+      leitor.textoTraduzido = strdup(cached);
+      if (leitor.textoTraduzido) {
+        leitor.mostrandoTrad = 1;
+        sinopseAplicarTexto(leitor.textoTraduzido);
+        return;
+      }
+    }
+  }
+  {
+    TradArg *arg = (TradArg *)calloc(1, sizeof *arg);
+    pthread_t th;
+    if (!arg) { leitor.erroTrad = 1; return; }
+    arg->texto = strdup(leitor.textoOriginal);
+    if (!arg->texto) { free(arg); leitor.erroTrad = 1; return; }
+    pthread_mutex_lock(&tradTrava);
+    tradGeracao++;
+    arg->geracao = tradGeracao;
+    leitor.tradGer = tradGeracao;
+    tradProntaGer = 0;
+    pthread_mutex_unlock(&tradTrava);
+    leitor.traduzindo = 1;
+    if (pthread_create(&th, NULL, tradFio, arg) == 0) pthread_detach(th);
+    else { leitor.traduzindo = 0; leitor.erroTrad = 1; free(arg->texto); free(arg); }
+  }
+}
+static void sinopseDrenarTraducao(void) {
+  char *pronto = NULL;
+  int ok = 0, tem = 0;
+  if (!leitor.traduzindo) return;
+  pthread_mutex_lock(&tradTrava);
+  if (tradProntaGer == leitor.tradGer && tradProntaGer != 0) {
+    tem = 1;
+    ok = tradProntaOk;
+    pronto = tradProntaTexto;
+    tradProntaTexto = NULL;
+    tradProntaGer = 0;
+  }
+  pthread_mutex_unlock(&tradTrava);
+  if (!tem) return;
+  leitor.traduzindo = 0;
+  if (ok && pronto && pronto[0]) {
+    free(leitor.textoTraduzido);
+    leitor.textoTraduzido = pronto;
+    tradCacheGuardar(tradHashTexto(leitor.textoOriginal), pronto);
+    leitor.mostrandoTrad = 1;
+    leitor.erroTrad = 0;
+    sinopseAplicarTexto(leitor.textoTraduzido);
+  } else {
+    free(pronto);
+    leitor.erroTrad = 1;
+  }
+}
 void sinopse_abrir(const char *titulo, const char *texto) {
   sinopse_fechar();
   if (!texto || !texto[0]) return;
   copiar(leitor.titulo, sizeof leitor.titulo, titulo ? titulo : "");
-  leitor.texto = strdup(texto);
-  if (!leitor.texto) return;
+  leitor.textoOriginal = strdup(texto);
+  if (!leitor.textoOriginal) return;
+  leitor.texto = leitor.textoOriginal;
   leitor.sessao = perfis_sessao_geracao(); leitor.aberta = 1;
 }
 void sinopse_comentario(const char *autor, const char *texto, const char *data,
@@ -132,8 +374,15 @@ void sinopse_comentario(const char *autor, const char *texto, const char *data,
   leitor.respostas = respostas; leitor.oculto = spoiler;
   leitor.posicao = posicao; leitor.total = total;
   copiar(leitor.data, sizeof leitor.data, data ? data : "");
+  if (leitor.textoOriginal) {
+    const char *cached = tradCacheBuscar(tradHashTexto(leitor.textoOriginal));
+    if (cached) {
+      leitor.textoTraduzido = strdup(cached);
+    }
+  }
 }
 static void fecharPonteiro(int a, int b) { (void)a; (void)b; sinopse_fechar(); }
+static void traduzirPonteiro(int a, int b) { (void)a; (void)b; sinopseAlternarTraducao(); }
 #ifdef NV_TOUCH_UI
 static int rolar(const PonteiroRolagem *e) { return sinopse_aberta() && toquerol_evento(&leitor.toque, e); }
 #endif
@@ -147,7 +396,11 @@ void sinopse_evento(const SDL_Event *e) {
   }
   if (leitor.comentario && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) {
     if (leitor.oculto) leitor.oculto = 0;
-    else sinopse_fechar();
+    else sinopseAlternarTraducao();
+    return;
+  }
+  if (leitor.comentario && !leitor.oculto && k == SDLK_t) {
+    sinopseAlternarTraducao();
     return;
   }
   if (leitor.oculto) return;
@@ -229,6 +482,7 @@ void sinopse_desenhar(void) {
   TxtLinha cab, titulo, botao;
   TxtEstilo estilo = sinopse_estilo(TXT_DET_SIN);
   if (!sinopse_aberta()) return;
+  sinopseDrenarTraducao();
   ESCALA_INI();
   w = fminf(1100, NV_TELA_W - 48);
   h = leitor.comentario ? fminf(860, NV_TELA_H - 96) : NV_TELA_H - 48;
@@ -310,9 +564,31 @@ void sinopse_desenhar(void) {
     float bh = fmaxf(20, texto.h * texto.h / altura);
     gfx_cor((GfxRect){ x + w - pad - 4, texto.y + (texto.h - bh) * leitor.scroll / leitor.max, 4, bh }, .5f, 1, 1, 1, .4f);
   }
-  plrui_linha_foco(fechar, 20, 1);
-  txt_desenhar_alpha(botao, fechar.x + (fechar.w - botao.w) * .5f, fechar.y + (fechar.h - botao.h) * .5f, 1);
-  ponteiro_alvo(toqueFechar.x, toqueFechar.y, toqueFechar.w, toqueFechar.h, NULL, fecharPonteiro, 0, 0);
+  if (leitor.comentario && !leitor.oculto) {
+    float gap = 16.0f;
+    float bw = (fechar.w - gap) * 0.5f;
+    GfxRect rTrad = { fechar.x, fechar.y, bw, fechar.h };
+    GfxRect rFech = { fechar.x + bw + gap, fechar.y, bw, fechar.h };
+    GfxRect tTrad = { toqueFechar.x, toqueFechar.y, bw, toqueFechar.h };
+    GfxRect tFech = { toqueFechar.x + bw + gap, toqueFechar.y, bw, toqueFechar.h };
+    const char *rotTrad = leitor.traduzindo ? "Traduzindo..."
+                        : leitor.mostrandoTrad ? "Ver original"
+                        : leitor.erroTrad ? "Tentar traduzir novamente"
+                        : "Traduzir para PT-BR";
+    TxtLinha lTrad = txt_linha_corta(TXT_PG_ROTULO, rotTrad, 243, 242, 239, 255, bw - 32);
+    TxtLinha lFech = txt_linha_corta(TXT_PG_ROTULO, "Voltar: Fechar", 200, 206, 218, 255, bw - 32);
+    plrui_linha_foco(rTrad, 20, 1);
+    txt_desenhar_alpha(lTrad, rTrad.x + (rTrad.w - lTrad.w) * .5f, rTrad.y + (rTrad.h - lTrad.h) * .5f, 1);
+    gfx_cor(rFech, 20 / fminf(rFech.w, rFech.h), 1, 1, 1, .08f);
+    gfx_anel(rFech, 20 / fminf(rFech.w, rFech.h), 1, 1, 1, 1, .14f);
+    txt_desenhar_alpha(lFech, rFech.x + (rFech.w - lFech.w) * .5f, rFech.y + (rFech.h - lFech.h) * .5f, .9f);
+    ponteiro_alvo(tTrad.x, tTrad.y, tTrad.w, tTrad.h, NULL, traduzirPonteiro, 0, 0);
+    ponteiro_alvo(tFech.x, tFech.y, tFech.w, tFech.h, NULL, fecharPonteiro, 0, 0);
+  } else {
+    plrui_linha_foco(fechar, 20, 1);
+    txt_desenhar_alpha(botao, fechar.x + (fechar.w - botao.w) * .5f, fechar.y + (fechar.h - botao.h) * .5f, 1);
+    ponteiro_alvo(toqueFechar.x, toqueFechar.y, toqueFechar.w, toqueFechar.h, NULL, fecharPonteiro, 0, 0);
+  }
 #ifdef NV_TOUCH_UI
   toquerol_vincular(&leitor.toque, texto, gfx_escala(), 0, leitor.max, 1, &leitor.scroll);
   ponteiro_rolagem(rolar);

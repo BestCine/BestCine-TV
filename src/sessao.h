@@ -47,6 +47,7 @@ const char *sessao_usuario(void);         // `sub` do JWT ou `bc_<id>`; "" quand
 // Conta BestCine (login por QR Code em /api/tv/code + /api/tv/poll)
 int         sessao_bc_ativa(void);
 const char *sessao_bc_token(void);
+int         sessao_bc_token_copiar(char *dst, size_t n);
 const char *sessao_bc_nome(void);
 const char *sessao_bc_avatar(void);
 const char *sessao_bc_email(void);

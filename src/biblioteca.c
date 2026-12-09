@@ -72,6 +72,7 @@
 #include "badges.h"
 #include "listas.h"
 #include "teclado.h"
+#include "buscanorm.h"
 #include "trakt.h"
 #include "simkl.h"
 #include "gfx.h"
@@ -329,7 +330,9 @@ void biblioteca_teste_foco(int *fileira, int *coluna, int *acao) {
   *acao = acaoSel;
 }
 static float animModo[BIB_N_MODOS];
-static float animPick[3];
+static float animPick[4];
+static char  buscaLib[64];
+static int   buscaModo;          // 1 = listas publicas, 2 = filtro da biblioteca
 static float animFoco[BIB_MAX_LINHAS][BIB_COLUNAS_MAX];
 // Arte chegando, a mesma da home (revela.h): um registro por celula da grade.
 static RevelaArte revArte[BIB_MAX_LINHAS][BIB_COLUNAS_MAX];
@@ -585,6 +588,8 @@ static int contarCelulas(void) {
 // Colunas com que o mapa de foco foi montado. A rail fixa muda colunas() por
 // fora desta tela (a opcao fica em Ajustes); biblioteca_atualizar compara e
 // refaz o mapa, senao a grade de 5 andaria com a navegacao de 6.
+static int bibNPick(void) { return modo == MODO_LISTAS ? 3 : 4; }
+
 static int ncMapa = 0;
 static void remapear(int preservar) {
   int linhas, cols[FOCUS_MAX_FILEIRAS], r, ini = gradeIni(), nc = colunas();
@@ -594,7 +599,7 @@ static void remapear(int preservar) {
   linhas = nLinhas();
   if (linhas > FOCUS_MAX_FILEIRAS - ini) linhas = FOCUS_MAX_FILEIRAS - ini;
   if (estado() == EST_ITENS) cols[0] = 3;          // as tres acoes
-  else { cols[BIB_FIL_MODO] = BIB_N_MODOS; cols[BIB_FIL_PICK] = 3; }
+  else { cols[BIB_FIL_MODO] = BIB_N_MODOS; cols[BIB_FIL_PICK] = bibNPick(); }
   for (r = 0; r < linhas; r++) {
     int resto = nCelulas - r * nc;
     cols[ini + r] = resto > nc ? nc : resto;
@@ -710,12 +715,28 @@ static int contarModo(int m) {
   return total;
 }
 
+static int bibCasaBusca(const char *titulo, const char *meta, const char *alvoNorm) {
+  char titNorm[256], metNorm[96];
+  if (!alvoNorm || !alvoNorm[0]) return 1;
+  if (titulo && titulo[0]) {
+    busca_normalizar(titulo, titNorm, sizeof titNorm);
+    if (strstr(titNorm, alvoNorm)) return 1;
+  }
+  if (meta && meta[0]) {
+    busca_normalizar(meta, metNorm, sizeof metNorm);
+    if (strstr(metNorm, alvoNorm)) return 1;
+  }
+  return 0;
+}
+
 // Refaz a lista visivel de TITULOS (modos Salvos e Coleção).
 static void reconstruirFonte(int novaFonte) {
   fonteSalvos = novaFonte;
   int n = cat_n();
   int exclTipo = 0, exclMeta = 0, locaisFora = 0;
   int anoAtual = 0;
+  char buscaNorm[96];
+  busca_normalizar(buscaLib, buscaNorm, sizeof buscaNorm);
   if (ajustes_ocultar_nao_lancados()) {
     time_t agora = time(NULL);
     struct tm tmv;
@@ -756,6 +777,7 @@ static void reconstruirFonte(int novaFonte) {
     if (tipo == TIPO_SERIE && !ehSerie(ci)) { exclTipo++; continue; }
     // Mesmo criterio da Home: so ano futuro conhecido; sem meta permanece.
     if (anoAtual && nlanc_meta_futuro(ci->meta, anoAtual)) { exclMeta++; continue; }
+    if (buscaNorm[0] && !bibCasaBusca(ci->titulo, ci->meta, buscaNorm)) continue;
     filtro[nFiltro++] = i;
   }
   // OS SALVOS LOCAIS QUE O CATALOGO NAO TEM. salvos_aplicar_catalogo so MARCA
@@ -774,6 +796,7 @@ static void reconstruirFonte(int novaFonte) {
       if (tipo == TIPO_FILME && ehSerieSalvo(s)) { exclTipo++; continue; }
       if (tipo == TIPO_SERIE && !ehSerieSalvo(s)) { exclTipo++; continue; }
       if (anoAtual && nlanc_meta_futuro(s->meta, anoAtual)) { exclMeta++; continue; }
+      if (buscaNorm[0] && !bibCasaBusca(s->titulo, s->meta, buscaNorm)) continue;
       filtro[nFiltro++] = -k - 1;
     }
   }
@@ -841,6 +864,7 @@ static int iniciado;
 void biblioteca_abrir_sessao(void) {
   fonte = FONTE_TRAKT;
   pedido = -1; sair = 0; pediuRelogio = 0; temAberta = 0; buscaAberta = 0;
+  buscaModo = 0; buscaLib[0] = 0;
   okDesde = 0;
   prefPerfil = -1;
 }
@@ -855,7 +879,7 @@ int biblioteca_iniciar(void) {
   lst_iniciar();
   modo = MODO_SALVOS; tipo = TIPO_TODOS; ordem = ORD_ADICIONADOS;
   pickSel = 0; temAberta = 0; acaoSel = 0; recado[0] = 0; recadoAte = 0.0f;
-  buscaAberta = 0;
+  buscaAberta = 0; buscaModo = 0; buscaLib[0] = 0;
   memset(animModo, 0, sizeof animModo);
   memset(animPick, 0, sizeof animPick);
   sair = 0; pedido = -1; pediuRelogio = 0;
@@ -1188,8 +1212,10 @@ static void biblioteca_evento_(const SDL_Event *e) {
   // menu suspenso; num D-pad, ciclar no proprio seletor poupa a viagem de ida
   // e volta ate a lista.
   if (foco.fileira == BIB_FIL_PICK) {
+    int maxPick = bibNPick() - 1;
+    if (pickSel > maxPick) pickSel = maxPick;
     if (k == SDLK_UP) { if (ajustes_menu_topo()) sair = 1; else pediuRelogio = 1; return; }
-    if (k == SDLK_RIGHT && pickSel < 2) { pickSel++; foco.coluna = pickSel; return; }
+    if (k == SDLK_RIGHT && pickSel < maxPick) { pickSel++; foco.coluna = pickSel; return; }
     if (k == SDLK_LEFT  && pickSel > 0) { pickSel--; foco.coluna = pickSel; return; }
     if (k == SDLK_LEFT)  { foco.fileira = BIB_FIL_MODO; foco.coluna = BIB_N_MODOS - 1; return; }
     if (k == SDLK_DOWN) { descerDaFaixa(); return; }
@@ -1205,13 +1231,24 @@ static void biblioteca_evento_(const SDL_Event *e) {
           // segunda grade de letras — ver a nota no topo daquele arquivo.
           fonte = FONTE_PUB;
           buscaAberta = 1;
+          buscaModo = 1;
           teclado_abrir("Procurar listas públicas",
                         "Listas de qualquer pessoa no Trakt", TECLADO_MAX);
         }
       } else {
         if (pickSel == 0)      { tipo = (tipo + 1) % BIB_N_TIPOS;   reconstruir(); }
         else if (pickSel == 1) { ordem = (ordem + 1) % BIB_N_ORD;   reconstruir(); }
-        else                     alternarExibicao();
+        else if (pickSel == 2) alternarExibicao();
+        else {
+          buscaAberta = 1;
+          buscaModo = 2;
+          teclado_abrir_com("Pesquisar na Biblioteca",
+                            "Filtre por título (deixe vazio para limpar)",
+                            (int)sizeof buscaLib - 1,
+                            "abcdefghijklmnopqrstuvwxyz0123456789 ",
+                            buscaLib);
+          teclado_permitir_vazio(1);
+        }
       }
       foco.fileira = BIB_FIL_PICK; foco.coluna = pickSel;
     }
@@ -1245,8 +1282,18 @@ static void biblioteca_atualizar_(float dt, Uint32 agora) {
     // O resultado e CONSUMIDO NA LEITURA (contrato de teclado.h): perguntar
     // duas vezes disparava duas buscas para o mesmo OK.
     int r2 = teclado_resultado();
+    int bm = buscaModo;
     buscaAberta = 0;
-    if (r2 == TECLADO_PRONTO) { lst_buscar(teclado_texto()); remapear(0); }
+    buscaModo = 0;
+    if (r2 == TECLADO_PRONTO) {
+      if (bm == 2) {
+        snprintf(buscaLib, sizeof buscaLib, "%s", teclado_texto());
+        reconstruir();
+      } else {
+        lst_buscar(teclado_texto());
+        remapear(0);
+      }
+    }
   }
   if (recadoAte > 0.0f) recadoAte -= dt;
   // SEGUROU O OK NA CELULA ATE O LIMIAR: abre o menu agora, com o dedo ainda no
@@ -1272,7 +1319,7 @@ static void biblioteca_atualizar_(float dt, Uint32 agora) {
     animModo[a] = anim_mola(animModo[a], alvo, dt,
                             alvo > animModo[a] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
   }
-  for (int p = 0; p < 3; p++) {
+  for (int p = 0; p < 4; p++) {
     float alvo = (foco.fileira == (estado() == EST_ITENS ? 0 : BIB_FIL_PICK)
                   && foco.coluna == p) ? 1.0f : 0.0f;
     animPick[p] = anim_mola(animPick[p], alvo, dt,
@@ -1540,7 +1587,7 @@ static void ponteiroPicker(int p, int b) {
   toqueLivre = 0;
 #endif
   (void)b;
-  if (estado() == EST_ITENS || p < 0 || p > 2) return;
+  if (estado() == EST_ITENS || p < 0 || p >= bibNPick()) return;
   pickSel = p; foco.fileira = BIB_FIL_PICK; foco.coluna = p;
 }
 static void ponteiroAcao(int a, int b) {
@@ -1616,8 +1663,11 @@ static void pickerTexto(int p, const char **rot, const char **val) {
     *rot = p == 0 ? "Fonte" : p == 1 ? "Exibição" : "Listas públicas";
     *val = p == 0 ? ROT_FONTE[fonte] : p == 1 ? ROT_VIS[exibicao] : "Procurar";
   } else {
-    *rot = p == 0 ? "Tipo" : p == 1 ? "Ordenar" : "Exibição";
-    *val = p == 0 ? ROT_TIPO[tipo] : p == 1 ? ROT_ORD[ordem] : ROT_VIS[exibicao];
+    *rot = p == 0 ? "Tipo" : p == 1 ? "Ordenar" : p == 2 ? "Exibição" : "Buscar";
+    *val = p == 0 ? ROT_TIPO[tipo]
+         : p == 1 ? ROT_ORD[ordem]
+         : p == 2 ? ROT_VIS[exibicao]
+         : (buscaLib[0] ? buscaLib : "Filtrar");
   }
 }
 
@@ -1762,10 +1812,13 @@ static void desenhaVazio(void) {
     const char *semSimkl = modo == MODO_SALVOS && !totalModo
         ? simkl_aviso_sem_vinculo(ajustes_salvos_no_simkl()) : NULL;
     l1 = semSimkl ? semSimkl
+        : (totalModo && buscaLib[0]) ? "Nenhum título encontrado"
         : totalModo ? "Nenhum título neste filtro"
         : modo == MODO_NUVEM ? "Sua coleção aparece aqui" : "Sua próxima sessão começa aqui";
     l2 = semSimkl
         ? "O + salva no Plan to Watch do Simkl, e ele ainda não está vinculado nesta TV."
+        : (totalModo && buscaLib[0])
+        ? "Abra Buscar acima e deixe o campo vazio para ver toda a biblioteca."
         : totalModo
         ? "Em Tipo, escolha Todos. Confira também os filtros em Ajustes."
         : modo == MODO_NUVEM
@@ -2370,8 +2423,9 @@ static void desenhaResumo(void) {
   // propria abaixo da faixa (tentada primeiro) caia em cima do topo da grade.
   if (!temAberta && foco.fileira == BIB_FIL_PICK && txt == resumo) {
     char comDica[260];
+    int ehBusca = (modo == MODO_LISTAS && pickSel == 2) || (modo != MODO_LISTAS && pickSel == 3);
     snprintf(comDica, sizeof comDica, "%s   ·   %s",
-             i18n(modo == MODO_LISTAS && pickSel == 2 ? "OK: digitar" : "OK: alterar"),
+             i18n(ehBusca ? "OK: digitar" : "OK: alterar"),
              resumo);
     snprintf(resumo, sizeof resumo, "%s", comDica);
   }
@@ -2426,7 +2480,7 @@ static void biblioteca_desenhar_(Uint32 agora) {
     if (temAberta) desenhaAcoes();
     else {
       desenhaModos();
-      for (int p = 0; p < 3; p++)           desenhaPicker(p, animPick[p]);
+      for (int p = 0; p < bibNPick(); p++)  desenhaPicker(p, animPick[p]);
     }
     desenhaResumo();
     ESCALA_MIN_FIM(); }

@@ -1202,6 +1202,14 @@ const char *sessao_usuario(void)  { return sub; }
 
 int         sessao_bc_ativa(void)      { return bcAtiva && bcToken[0] != 0; }
 const char *sessao_bc_token(void)      { return bcToken; }
+int sessao_bc_token_copiar(char *dst, size_t n) {
+  if (!dst || !n) return 0;
+  dst[0] = 0;
+  pthread_mutex_lock(&tokTrava);
+  if (bcAtiva && bcToken[0]) snprintf(dst, n, "%s", bcToken);
+  pthread_mutex_unlock(&tokTrava);
+  return dst[0] != 0;
+}
 const char *sessao_bc_nome(void)       { return bcNome; }
 const char *sessao_bc_avatar(void)     { return bcAvatar; }
 const char *sessao_bc_email(void)      { return bcEmail; }

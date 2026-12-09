@@ -3426,7 +3426,7 @@ void video_janela(int x, int y, int w, int h) {
   if (x + w > 1920) w = 1920 - x;
   if (y + h > 1080) h = 1080 - y;
   if (w < 1 || h < 1) return;
-  if (x == janX && y == janY && w == janW && h == janH) return;  // sem repetir o mesmo rect a cada quadro
+  if (fonX < 0 && x == janX && y == janY && w == janW && h == janH) return;  // sem repetir o mesmo rect a cada quadro
   janX = x; janY = y; janW = w; janH = h;
   // A janela simples muda o plano sem passar pelo par fonte/destino — o cache
   // deixaria de refletir o aplicado e engoliria a proxima chamada identica
@@ -3511,6 +3511,23 @@ void video_janela_fonte(int sx, int sy, int sw, int sh,
   if (dy + dh > 1080) dh = 1080 - dy;
   if (dw < 1 || dh < 1) return;
   cheia = (dx == 0 && dy == 0 && dw == 1920 && dh == 1080);
+  // webOS 3.x (ex.: 3.5): AcbAPI_setCustomDisplayWindow com fullScreen=0 apaga o
+  // plano de video (tela preta com audio normal) em filmes widescreen/4:3 no modo
+  // Original (ex.: 0,140 1920x800). Sem recorte de fonte, delega para
+  // AcbAPI_setDisplayWindow com fullScreen=1 (hardware da LG mantem a proporcao).
+  if (webosMaior() < 4 && !expWin[0]) {
+    int quadroInteiro = (sx <= 0 && sy <= 0 &&
+                         (vidW <= 0 || sw >= vidW - 2) &&
+                         (vidH <= 0 || sh >= vidH - 2));
+    if (quadroInteiro) {
+      int letterOuPillar = cheia ||
+                           (dx == 0 && dw == 1920 && dy > 0 && dy + dh <= 1080) ||
+                           (dy == 0 && dh == 1080 && dx > 0 && dx + dw <= 1920);
+      if (letterOuPillar) video_janela(0, 0, 1920, 1080);
+      else video_janela(dx, dy, dw, dh);
+      return;
+    }
+  }
   if (sx == fonX && sy == fonY && sw == fonW && sh == fonH &&
       dx == dstX && dy == dstY && dw == dstW && dh == dstH) return;
   fonX = sx; fonY = sy; fonW = sw; fonH = sh;

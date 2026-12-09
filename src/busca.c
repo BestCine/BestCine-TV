@@ -54,6 +54,11 @@
 #include "spotpessoa.h"
 #include "spotlight.h"
 #include "ctxlista.h"
+#include "rede.h"
+#include "nuvem.h"
+#include "js.h"
+#include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -152,11 +157,32 @@ static float buTopoEsq(void) {
 #define BU_REC_LINHA   (BU_REC_H + 16.0f)
 #define BU_REC_ITENS   (BUSCASREC_MAX + 1)   // termos + "Limpar"
 
+// --- Sugestoes automaticas (autocomplete) enquanto digita ---------------------
+#define BU_AUTO_MAX       6
+#define BU_AUTO_ESPERA_MS 260u
+
 // --- Estado ------------------------------------------------------------------
 static Foco  focoKb;
 static Foco  focoRes;
-// 0 = teclado, 1 = resultados, 2 = buscas recentes (so com o campo vazio).
+// 0 = teclado, 1 = resultados, 2 = buscas recentes (campo vazio), 3 = sugestoes (autocomplete).
 static int   painel = 0;
+static char  autoSug[BU_AUTO_MAX][96];
+static int   nAutoSug = 0, focoAuto = 0, nAutoLayout = 0;
+static float animAuto[BU_AUTO_MAX];
+static GfxRect autoRect[BU_AUTO_MAX];
+static int   autoLin[BU_AUTO_MAX];
+static float autoDesloc = 0.0f;
+static char  autoSuprimir[BU_MAX_CONSULTA];
+static char  autoPendTermo[BU_MAX_CONSULTA];
+static char  autoDisparado[BU_MAX_CONSULTA];
+static Uint32 autoPendDesde = 0;
+static int   autoPend = 0;
+static pthread_mutex_t autoTrava = PTHREAD_MUTEX_INITIALIZER;
+static unsigned autoGeracao = 1;
+static unsigned autoProntaGer = 0;
+static char  autoRem[BU_AUTO_MAX][96];
+static int   autoRemN = 0;
+static char  autoRemTermo[BU_MAX_CONSULTA];
 static char  consulta[BU_MAX_CONSULTA];
 static int   nConsulta = 0;
 static char consultaFiltrada[BU_MAX_CONSULTA];
@@ -445,6 +471,200 @@ static void redeDisparar(void) {
   desc_buscar(consulta);
 }
 
+static void campoDefinir(const char *t, int aparar);
+
+static int autoVisiveis(void) {
+  return nConsulta > 0 && !sugestao && nAutoSug > 0 && (!autoSuprimir[0] || strcmp(consulta, autoSuprimir) != 0);
+}
+
+static void autoAjustarFoco(void) {
+  if (focoAuto >= nAutoSug) focoAuto = nAutoSug - 1;
+  if (focoAuto < 0) focoAuto = 0;
+  if (!autoVisiveis() && painel == 3) painel = 0;
+}
+
+static int autoJaTem(const char *tituloNorm) {
+  char nrm[128];
+  for (int i = 0; i < nAutoSug; i++) {
+    busca_normalizar(autoSug[i], nrm, sizeof nrm);
+    if (!strcmp(nrm, tituloNorm)) return 1;
+  }
+  return 0;
+}
+
+static void autoMontarLista(const char *termo, const char rem[][96], int nRem) {
+  char alvo[BU_MAX_CONSULTA * 2], candNorm[128];
+  nAutoSug = 0;
+  if (!termo || !termo[0]) { autoAjustarFoco(); return; }
+  if (autoSuprimir[0] && !strcmp(termo, autoSuprimir)) { autoAjustarFoco(); return; }
+  normalizar(termo, alvo, sizeof alvo);
+  if (busca_codepoints(alvo) < 1) { autoAjustarFoco(); return; }
+
+  // 1. Historico recente que casa com o prefixo/subtexto (instantaneo, 0ms)
+  for (int i = 0; i < buscasrec_n() && nAutoSug < 2; i++) {
+    const char *r = buscasrec_termo(i);
+    if (!r || !r[0]) continue;
+    busca_normalizar(r, candNorm, sizeof candNorm);
+    if (!candNorm[0] || !strcmp(candNorm, alvo)) continue;
+    if (!strstr(candNorm, alvo)) continue;
+    if (autoJaTem(candNorm)) continue;
+    snprintf(autoSug[nAutoSug++], sizeof autoSug[0], "%s", r);
+  }
+
+  // 2. Sugestoes remotas do TMDB (/search/multi) quando disponiveis para o termo atual
+  for (int i = 0; i < nRem && nAutoSug < BU_AUTO_MAX; i++) {
+    if (!rem[i][0]) continue;
+    busca_normalizar(rem[i], candNorm, sizeof candNorm);
+    if (!candNorm[0] || autoJaTem(candNorm)) continue;
+    snprintf(autoSug[nAutoSug++], sizeof autoSug[0], "%s", rem[i]);
+  }
+
+  // 3. Complementa com titulos ja carregados no catalogo local (prefixo primeiro)
+  {
+    int total = cat_n();
+    for (int passo = 0; passo < 2 && nAutoSug < BU_AUTO_MAX; passo++) {
+      for (int i = 0; i < total && nAutoSug < BU_AUTO_MAX; i++) {
+        const CatItem *ci = cat_item(i);
+        if (!ci || !ci->titulo[0]) continue;
+        busca_normalizar(ci->titulo, candNorm, sizeof candNorm);
+        if (!candNorm[0] || !strcmp(candNorm, alvo)) continue;
+        if (passo == 0 ? strncmp(candNorm, alvo, strlen(alvo)) != 0 : !strstr(candNorm, alvo)) continue;
+        if (autoJaTem(candNorm)) continue;
+        snprintf(autoSug[nAutoSug++], sizeof autoSug[0], "%s", ci->titulo);
+      }
+    }
+  }
+  autoAjustarFoco();
+}
+
+typedef struct {
+  unsigned geracao;
+  char termo[BU_MAX_CONSULTA];
+  char url[640];
+} AutoTmdbArg;
+
+static void *autoTmdbFio(void *u) {
+  AutoTmdbArg *arg = (AutoTmdbArg *)u;
+  const char *cab[2] = { "Accept: application/json", NULL };
+  int st = 0, nOut = 0;
+  char *raw;
+  char out[BU_AUTO_MAX][96];
+  if (!arg) return NULL;
+  raw = rede_baixar_st(arg->url, 8, cab, &st);
+  if (raw && st >= 200 && st < 300) {
+    const char *p = js_array(raw, NULL, "results");
+    while (p && nOut < BU_AUTO_MAX) {
+      if (*p != '{') break;
+      const char *fim = js_fim(p);
+      if (!fim || fim <= p) break;
+      {
+        char mtype[24] = "", tit[96] = "", adult[16] = "";
+        js_texto(p, fim, "media_type", mtype, sizeof mtype);
+        js_texto(p, fim, "adult", adult, sizeof adult);
+        if ((!strcmp(mtype, "movie") || !strcmp(mtype, "tv")) && strcmp(adult, "true")) {
+          if (!strcmp(mtype, "movie")) js_texto(p, fim, "title", tit, sizeof tit);
+          else js_texto(p, fim, "name", tit, sizeof tit);
+          if (tit[0]) {
+            int dup = 0;
+            for (int k = 0; k < nOut; k++) if (!strcmp(out[k], tit)) { dup = 1; break; }
+            if (!dup) snprintf(out[nOut++], sizeof out[0], "%s", tit);
+          }
+        }
+      }
+      p = js_prox(fim);
+    }
+  }
+  free(raw);
+
+  pthread_mutex_lock(&autoTrava);
+  if (arg->geracao == autoGeracao) {
+    autoRemN = nOut;
+    snprintf(autoRemTermo, sizeof autoRemTermo, "%s", arg->termo);
+    for (int i = 0; i < nOut; i++) snprintf(autoRem[i], sizeof autoRem[0], "%s", out[i]);
+    autoProntaGer = arg->geracao;
+  }
+  pthread_mutex_unlock(&autoTrava);
+  free(arg);
+  return NULL;
+}
+
+static void autoDispararTmdb(void) {
+  const char *chave = desc_chave_tmdb();
+  const char *lang = desc_tmdb_idioma();
+  char esc[240];
+  AutoTmdbArg *arg;
+  pthread_t th;
+  autoPend = 0;
+  if (!chave || !chave[0]) chave = desc_chave_tmdb_reserva();
+  if (!chave || !chave[0] || !consulta[0]) return;
+  if (!strcmp(consulta, autoDisparado)) return;
+  snprintf(autoDisparado, sizeof autoDisparado, "%s", consulta);
+  nuvem_url_escapar(consulta, esc, sizeof esc);
+  arg = (AutoTmdbArg *)calloc(1, sizeof *arg);
+  if (!arg) return;
+  pthread_mutex_lock(&autoTrava);
+  autoGeracao++;
+  arg->geracao = autoGeracao;
+  pthread_mutex_unlock(&autoTrava);
+  snprintf(arg->termo, sizeof arg->termo, "%s", consulta);
+  snprintf(arg->url, sizeof arg->url,
+           "https://api.themoviedb.org/3/search/multi?api_key=%s&language=%s&include_adult=false&page=1&query=%s",
+           chave, (lang && lang[0]) ? lang : "pt-BR", esc);
+  if (pthread_create(&th, NULL, autoTmdbFio, arg) == 0) pthread_detach(th);
+  else free(arg);
+}
+
+static void autoDrenar(Uint32 agora) {
+  char rem[BU_AUTO_MAX][96], termoRem[BU_MAX_CONSULTA];
+  int nRem = 0, tem = 0;
+  if (autoPend && agora - autoPendDesde >= BU_AUTO_ESPERA_MS) autoDispararTmdb();
+  pthread_mutex_lock(&autoTrava);
+  if (autoProntaGer && autoProntaGer == autoGeracao) {
+    tem = 1;
+    autoProntaGer = 0;
+    nRem = autoRemN;
+    snprintf(termoRem, sizeof termoRem, "%s", autoRemTermo);
+    for (int i = 0; i < nRem; i++) snprintf(rem[i], sizeof rem[0], "%s", autoRem[i]);
+  }
+  pthread_mutex_unlock(&autoTrava);
+  if (tem && !strcmp(termoRem, consulta)) {
+    autoMontarLista(consulta, rem, nRem);
+  }
+}
+
+static void autoAcionar(void) {
+  if (focoAuto < 0 || focoAuto >= nAutoSug) return;
+  snprintf(autoSuprimir, sizeof autoSuprimir, "%s", autoSug[focoAuto]);
+  campoDefinir(autoSug[focoAuto], 1);
+  buscasrec_registrar(consulta);
+  nAutoSug = 0; nAutoLayout = 0; autoDesloc = 0.0f;
+  refiltrarJa();
+  painel = nFil > 0 ? 1 : 0;
+}
+
+static int autoVertical(int dy) {
+  int alvoLin, i, melhorI = -1;
+  float cx, melhor = 1e9f;
+  if (focoAuto >= nAutoLayout) return 0;
+  alvoLin = autoLin[focoAuto] + dy;
+  cx = autoRect[focoAuto].x + autoRect[focoAuto].w * 0.5f;
+  for (i = 0; i < nAutoLayout; i++) {
+    float d;
+    if (autoLin[i] != alvoLin) continue;
+    d = autoRect[i].x + autoRect[i].w * 0.5f - cx;
+    if (d < 0) d = -d;
+    if (d < melhor) { melhor = d; melhorI = i; }
+  }
+  if (melhorI >= 0) { focoAuto = melhorI; return 1; }
+  if (dy > 0 && nFil > 0) {
+    painel = 1; focoRes.fileira = 0; focoRes.coluna = 0;
+    return 1;
+  }
+  if (dy < 0 && buTecladoNativo()) { painel = 0; campoFoco = 1; return 1; }
+  if (dy < 0 && !ajustes_menu_topo()) { pediuRelogio = 1; return 1; }
+  return 0;
+}
+
 static void refiltrar(void) {
   char alvo[BU_MAX_CONSULTA * 2];
   int anterior = -1, mesmaConsulta = !strcmp(consultaFiltrada, consulta);
@@ -452,7 +672,31 @@ static void refiltrar(void) {
       focoRes.coluna < fil[focoRes.fileira].n)
     anterior = fil[focoRes.fileira].itens[focoRes.coluna];
   snprintf(consultaFiltrada, sizeof consultaFiltrada, "%s", consulta);
+  if (autoSuprimir[0] && strcmp(consulta, autoSuprimir)) autoSuprimir[0] = 0;
   normalizar(consulta, alvo, sizeof alvo);
+  if (busca_codepoints(alvo) >= 2 && (!autoSuprimir[0] || strcmp(consulta, autoSuprimir))) {
+    char remSnap[BU_AUTO_MAX][96];
+    int nRemSnap = 0;
+    pthread_mutex_lock(&autoTrava);
+    if (!strcmp(autoRemTermo, consulta)) {
+      nRemSnap = autoRemN;
+      for (int i = 0; i < nRemSnap; i++) snprintf(remSnap[i], sizeof remSnap[0], "%s", autoRem[i]);
+    }
+    pthread_mutex_unlock(&autoTrava);
+    autoMontarLista(consulta, remSnap, nRemSnap);
+    if (!autoPend || strcmp(consulta, autoPendTermo)) {
+      autoPendDesde = SDL_GetTicks();
+      snprintf(autoPendTermo, sizeof autoPendTermo, "%s", consulta);
+    }
+    autoPend = 1;
+  } else {
+    nAutoSug = 0; nAutoLayout = 0; autoDesloc = 0.0f; autoPend = 0;
+    if (busca_codepoints(alvo) < 2) {
+      autoDisparado[0] = 0;
+      autoPendTermo[0] = 0;
+    }
+    autoAjustarFoco();
+  }
   nFil = 0; nPess = 0;
   // Menos de 2 caracteres = estado vazio, como o web ("Digite ao menos 2
   // caracteres"). Buscar com uma letra devolve o acervo inteiro e nao ajuda.
@@ -782,6 +1026,8 @@ static void recentesAcionar(void) {
   if (focoRec >= n) { buscasrec_limpar(); recentesAjustarFoco(); return; }
   snprintf(consulta, sizeof consulta, "%s", buscasrec_termo(focoRec));
   nConsulta = (int)strlen(consulta);
+  snprintf(autoSuprimir, sizeof autoSuprimir, "%s", consulta);
+  nAutoSug = 0; nAutoLayout = 0; autoDesloc = 0.0f; autoPend = 0;
   buscasrec_registrar(consulta);
   painel = 0;
   refiltrarJa();
@@ -957,6 +1203,12 @@ int busca_iniciar(void) {
   memset(scrollX, 0, sizeof scrollX); memset(velX, 0, sizeof velX);
   memset(animRec, 0, sizeof animRec);
   focoRec = 0; nRecLayout = 0;
+  memset(animAuto, 0, sizeof animAuto);
+  nAutoSug = 0; focoAuto = 0; nAutoLayout = 0; autoDesloc = 0.0f;
+  autoSuprimir[0] = 0; autoPendTermo[0] = 0; autoDisparado[0] = 0; autoPend = 0;
+  pthread_mutex_lock(&autoTrava);
+  autoGeracao++; autoProntaGer = 0; autoRemN = 0; autoRemTermo[0] = 0;
+  pthread_mutex_unlock(&autoTrava);
   okPress = okLongo = 0; okDesde = 0;
   campoFoco = buTecladoNativo() ? 1 : 0; animFocoCampo = animMic = 0.0f;
   // "Do sistema" no ajuste Teclado: abre o IME logo ao entrar na busca.
@@ -1118,6 +1370,34 @@ static void busca_evento_(const SDL_Event *e) {
     return;
   }
 
+  if (painel == 3) {
+    if (!(e->key.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) &&
+        e->key.keysym.scancode != NV_SCANCODE_BLUE &&
+        ((k >= SDLK_a && k <= SDLK_z) || (k >= SDLK_0 && k <= SDLK_9))) {
+      painel = 0;
+    } else {
+      switch (k) {
+        case SDLK_TAB: painel = 0; break;
+        case SDLK_LEFT:
+          if (focoAuto == 0 || focoAuto >= nAutoLayout || focoAuto - 1 >= nAutoLayout ||
+              autoLin[focoAuto - 1] != autoLin[focoAuto]) painel = 0;
+          else focoAuto--;
+          break;
+        case SDLK_RIGHT:
+          if (focoAuto + 1 < nAutoLayout && autoLin[focoAuto + 1] == autoLin[focoAuto])
+            focoAuto++;
+          break;
+        case SDLK_UP:
+          if (!autoVertical(-1) && ajustes_menu_topo()) sair = 1;
+          break;
+        case SDLK_DOWN: autoVertical(1); break;
+        case SDLK_RETURN: case SDLK_KP_ENTER: autoAcionar(); break;
+        default: break;
+      }
+      return;
+    }
+  }
+
   if (painel == 2) {
     // Letra do teclado FISICO com o foco nas pilulas: vai para o teclado da
     // tela e digita — o dono comecou uma busca nova, nao quer escolher pilula.
@@ -1155,7 +1435,8 @@ static void busca_evento_(const SDL_Event *e) {
     switch (k) {
       case SDLK_DOWN:
         if (buTecladoNativo()) {
-          if (nFil > 0 && !sugestao) { registrarConsulta(); painel = 1; }
+          if (autoVisiveis()) { painel = 3; focoAuto = 0; autoAjustarFoco(); }
+          else if (nFil > 0 && !sugestao) { registrarConsulta(); painel = 1; }
           else if (recentesVisiveis()) recentesEntrar();
           else if (nFil > 0) painel = 1;
         } else campoFoco = 0;
@@ -1202,7 +1483,8 @@ static void busca_evento_(const SDL_Event *e) {
         // Com o campo vazio a ponte leva as buscas recentes, que ocupam o
         // mesmo lugar das fileiras.
         if (focoKb.coluna >= KB_COLUNAS[focoKb.fileira] - 1) {
-          if (temResultados()) { registrarConsulta(); painel = 1; }
+          if (autoVisiveis() && (focoKb.fileira == 0 || !temResultados())) { painel = 3; focoAuto = 0; autoAjustarFoco(); }
+          else if (temResultados()) { registrarConsulta(); painel = 1; }
           else if (recentesVisiveis()) recentesEntrar();
           else if (nFil > 0) painel = 1;   // Populares
         } else focus_mover_grade(&focoKb, 1, 0);
@@ -1248,7 +1530,9 @@ static void busca_evento_(const SDL_Event *e) {
       break;
     case SDLK_UP: {
       int moveu = focus_mover(&focoRes, 0, -1);
-      if (!moveu && sugestao && focoRes.fileira == 0 && recentesVisiveis()) {
+      if (!moveu && !sugestao && focoRes.fileira == 0 && autoVisiveis()) {
+        painel = 3; focoAuto = 0; autoAjustarFoco();
+      } else if (!moveu && sugestao && focoRes.fileira == 0 && recentesVisiveis()) {
         // Do primeiro Populares de volta as pilulas: a mais proxima em x.
         float cx = BU_RES_X + focoRes.coluna * buPasso() - scrollX[0] + buCartazW() * 0.5f;
         float melhor = 1e9f;
@@ -1327,7 +1611,7 @@ static float filAlt(int r) {
   return filKickH(r) + buCartazW() * 1.5f + BU_NOME_ALT;
 }
 static float filTopo(int r) {
-  float y = sugestao ? sugDesloc : 0.0f;
+  float y = sugestao ? sugDesloc : (autoVisiveis() ? autoDesloc : 0.0f);
   for (int i = 0; i < r; i++) y += filAlt(i) + BU_SECAO_GAP;
   return y;
 }
@@ -1435,6 +1719,7 @@ static void busca_atualizar_(float dt, Uint32 agora) {
   if (redePend && agora - redePendDesde >= BU_ESPERA_REDE_MS) {
     redeDisparar();
   }
+  autoDrenar(agora);
   { static int ultimoCat = -1;
     spotpessoa_atualizar(agora);
     if (!sugestao && spotpessoa_geracao() != gerPessoa) refiltrar();
@@ -1486,6 +1771,11 @@ static void busca_atualizar_(float dt, Uint32 agora) {
     float alvo = (painel == 2 && i == focoRec) ? 1.0f : 0.0f;
     animRec[i] = anim_mola(animRec[i], alvo, dt,
                            alvo > animRec[i] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
+  }
+  for (int i = 0; i < BU_AUTO_MAX; i++) {
+    float alvo = (painel == 3 && i == focoAuto) ? 1.0f : 0.0f;
+    animAuto[i] = anim_mola(animAuto[i], alvo, dt,
+                            alvo > animAuto[i] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
   }
 
   // Rola so o necessario para a fileira em foco caber inteira na area util —
@@ -1809,6 +2099,36 @@ static void desenhaRecentes(Uint32 agora, float dy) {
     sugDesloc = (y - dy) + BU_REC_H + 22.0f + d.h + BU_SECAO_GAP - BU_RES_Y; }
 }
 
+static void ponteiroAuto(int i, int b) {
+  (void)b;
+  if (i < 0 || i >= nAutoSug) return;
+  painel = 3; focoAuto = i;
+  autoAcionar();
+}
+
+static void desenhaAutoSug(float dy) {
+  int i, lin = 0;
+  float x = BU_RES_X, y = BU_REC_Y + dy, maxW = BU_DIR - BU_RES_X;
+  ajustes_ui_kicker(i18n("Sugestões"), BU_RES_X, BU_RES_Y + dy, 1.0f);
+  nAutoLayout = 0;
+  for (i = 0; i < nAutoSug && i < BU_AUTO_MAX; i++) {
+    float f = animAuto[i];
+    int tinta = f > 0.5f ? ajustes_tinta_foco() : 235;
+    TxtLinha l = txt_linha_corta(TXT_AJ_SEG, autoSug[i], tinta, tinta, tinta, 255, maxW - 2.0f * BU_REC_PADX);
+    float w = (float)l.w + 2.0f * BU_REC_PADX;
+    if (x > BU_RES_X && x + w > BU_DIR) { x = BU_RES_X; y += BU_REC_LINHA; lin++; }
+    autoRect[i] = (GfxRect){ x, y, w, BU_REC_H };
+    autoLin[i] = lin;
+    nAutoLayout = i + 1;
+    ponteiro_alvo(autoRect[i].x, autoRect[i].y, autoRect[i].w, autoRect[i].h, NULL, ponteiroAuto, i, 0);
+    buNeutro(autoRect[i], 28.0f, 0.08f, 1.0f - f);
+    buPilulaAcento(autoRect[i], 28.0f, f);
+    txt_desenhar_alpha(l, x + BU_REC_PADX, y + (BU_REC_H - l.h) * 0.5f, 1.0f);
+    x += w + BU_REC_GAP;
+  }
+  autoDesloc = (y - dy) + BU_REC_H + BU_SECAO_GAP - BU_RES_Y;
+}
+
 static void desenhaResultados(Uint32 agora) {
   float varreFoco = revela_varre(&revVarre, painel == 1
                                  ? focoRes.fileira * 64 + focoRes.coluna : -1, agora);
@@ -1832,6 +2152,11 @@ static void desenhaResultados(Uint32 agora) {
   }
   nRecLayout = 0;
   if (nFil == 0) {
+    if (!sugestao && autoVisiveis()) {
+      desenhaAutoSug(movel ? -scrollY : 0.0f);
+      if (movel) gfx_sem_recorte();
+      return;
+    }
     desenhaVazio();
     if (movel) gfx_sem_recorte();
     return;
@@ -1842,8 +2167,9 @@ static void desenhaResultados(Uint32 agora) {
                 (BU_DIR - BU_RES_X) + 60.0f, BU_RES_AREA_H + 40.0f);
   // CAMPO VAZIO: as pilulas das buscas recentes em cima e os Populares logo
   // abaixo, na mesma coluna e na mesma rolagem.
-  if (sugestao && recentesVisiveis()) desenhaRecentes(agora, -scrollY);
-  else sugDesloc = 0.0f;
+  if (sugestao && recentesVisiveis()) { desenhaRecentes(agora, -scrollY); autoDesloc = 0.0f; }
+  else if (!sugestao && autoVisiveis()) { desenhaAutoSug(-scrollY); sugDesloc = 0.0f; }
+  else { sugDesloc = 0.0f; autoDesloc = 0.0f; }
   const float grupo = gfx_opacidade_grupo;
   const float larg = BU_DIR - BU_RES_X;
   int ordemFil = 0;

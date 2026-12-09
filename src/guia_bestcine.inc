@@ -367,6 +367,7 @@ static void bcJogoAbrirChip(int visIdx, int chipIdx) {
   int nc = absIdx >= 0 ? bcJogoChipsObter(absIdx, &chips) : 0;
   if (!chips || chipIdx < 0 || chipIdx >= nc) return;
   if (chips[chipIdx].canal) {
+    guia_focar_id(chips[chipIdx].canal->id);
     pedirCanal(chips[chipIdx].canal);
     return;
   }
