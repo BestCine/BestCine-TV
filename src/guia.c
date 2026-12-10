@@ -735,9 +735,9 @@ static char *lerPerfil(const char *tipo) {
 typedef struct { char chave[LTV_CHAVE]; char id[128]; } GFav;
 static GFav fav[G_MAX_FAV]; static int nFav, favLido, favLegado;
 static int  favOrd[G_MAX_FAV];  static int nFavOrd;   // indices em canais[]
-#define G_MAX_REC 10
-static GFav rec[G_MAX_REC]; static int nRec, recLido;
-static int  recOrd[G_MAX_REC]; static int nRecOrd;   // indices em canais[], mais recente primeiro
+#define G_MAX_REC_CANAIS 10
+static GFav recCanais[G_MAX_REC_CANAIS]; static int nRecCanais, recCanaisLido;
+static int  recOrd[G_MAX_REC_CANAIS]; static int nRecOrd;   // indices em canais[], mais recente primeiro
 
 // Chave estavel para canais BestCine TV: o servidor emite `bestcine_tv_<index>`
 // (indice numerico volatil que muda quando a lista e atualizada). Guardamos
@@ -917,22 +917,22 @@ static void recReconstruir(void);
 
 // --- recem assistidos (ultimos 10 canais, local por perfil) -----------------
 static void recLerTexto(const char *t) {
-  while (t && *t && nRec < G_MAX_REC) {
+  while (t && *t && nRecCanais < G_MAX_REC_CANAIS) {
     const char *fim = t + strcspn(t, "\n");
     char linha[256];
     size_t k = (size_t)(fim - t);
     if (k < sizeof linha) {
       memcpy(linha, t, k); linha[k] = 0;
-      if (ltv_fav_linha(linha, rec[nRec].chave, sizeof rec[nRec].chave, rec[nRec].id, sizeof rec[nRec].id)) {
+      if (ltv_fav_linha(linha, recCanais[nRecCanais].chave, sizeof recCanais[nRecCanais].chave, recCanais[nRecCanais].id, sizeof recCanais[nRecCanais].id)) {
         int dup = 0;
-        for (int i = 0; i < nRec; i++) {
-          if (!strcmp(rec[i].id, rec[nRec].id) &&
-              (!rec[i].chave[0] || !rec[nRec].chave[0] || !strcmp(rec[i].chave, rec[nRec].chave))) {
+        for (int i = 0; i < nRecCanais; i++) {
+          if (!strcmp(recCanais[i].id, recCanais[nRecCanais].id) &&
+              (!recCanais[i].chave[0] || !recCanais[nRecCanais].chave[0] || !strcmp(recCanais[i].chave, recCanais[nRecCanais].chave))) {
             dup = 1;
             break;
           }
         }
-        if (!dup) nRec++;
+        if (!dup) nRecCanais++;
       }
     }
     t = *fim ? fim + 1 : fim;
@@ -943,17 +943,17 @@ static void recLer(void) {
   char nome[48];
   arquivoPerfil("ltv-rec", nome, sizeof nome);
   char *t = dados_ler(nome);
-  recLido = 1;
+  recCanaisLido = 1;
   if (t) { recLerTexto(t); free(t); }
 }
 
 static void recGravar(void) {
-  size_t cap = (size_t)G_MAX_REC * 168 + 16;
+  size_t cap = (size_t)G_MAX_REC_CANAIS * 168 + 16;
   char *buf = (char *)malloc(cap);
   if (!buf) return;
   size_t n = 0;
-  for (int i = 0; i < nRec && n + 168 < cap; i++)
-    n += (size_t)snprintf(buf + n, cap - n, "%s\t%s\n", rec[i].chave, rec[i].id);
+  for (int i = 0; i < nRecCanais && n + 168 < cap; i++)
+    n += (size_t)snprintf(buf + n, cap - n, "%s\t%s\n", recCanais[i].chave, recCanais[i].id);
   buf[n] = 0;
   char nome[48];
   arquivoPerfil("ltv-rec", nome, sizeof nome);
@@ -993,7 +993,7 @@ static void recRegistrar(const GCanal *c) {
   int i, w = 0;
   GFav novo;
   if (!c || !c->id || !c->id[0]) return;
-  if (!recLido) recLer();
+  if (!recCanaisLido) recLer();
   ch = chaveDo(c);
   favIdEstavel(c, estavel, sizeof estavel);
   if (!estavel[0]) return;
@@ -1001,17 +1001,17 @@ static void recRegistrar(const GCanal *c) {
   snprintf(novo.chave, sizeof novo.chave, "%s", ch ? ch : "");
   snprintf(novo.id, sizeof novo.id, "%s", estavel);
 
-  for (i = 0; i < nRec; i++) {
+  for (i = 0; i < nRecCanais; i++) {
     int ex = 0;
-    if (!strcmp(rec[i].id, novo.id) &&
-        (!rec[i].chave[0] || !novo.chave[0] || !strcmp(rec[i].chave, novo.chave))) continue;
-    if (recCasaCanal(&rec[i], c, &ex) && (ex || !strncmp(rec[i].id, "bcname:", 7))) continue;
-    rec[w++] = rec[i];
+    if (!strcmp(recCanais[i].id, novo.id) &&
+        (!recCanais[i].chave[0] || !novo.chave[0] || !strcmp(recCanais[i].chave, novo.chave))) continue;
+    if (recCasaCanal(&recCanais[i], c, &ex) && (ex || !strncmp(recCanais[i].id, "bcname:", 7))) continue;
+    recCanais[w++] = recCanais[i];
   }
-  if (w >= G_MAX_REC) w = G_MAX_REC - 1;
-  if (w > 0) memmove(&rec[1], &rec[0], sizeof rec[0] * (size_t)w);
-  rec[0] = novo;
-  nRec = w + 1;
+  if (w >= G_MAX_REC_CANAIS) w = G_MAX_REC_CANAIS - 1;
+  if (w > 0) memmove(&recCanais[1], &recCanais[0], sizeof recCanais[0] * (size_t)w);
+  recCanais[0] = novo;
+  nRecCanais = w + 1;
   recGravar();
   recReconstruir();
 }
@@ -1535,21 +1535,21 @@ static int vetorCabe(int **v, int *cap, int n) {
 static void recReconstruir(void) {
   int i, j, k, mudou = 0;
   if (nCanais > 0) {
-    for (i = 0; i < nRec; i++) {
-      int precisaChave = !rec[i].chave[0];
-      int eVolatilBc = !strncmp(rec[i].id, "bestcine_tv_", 12);
+    for (i = 0; i < nRecCanais; i++) {
+      int precisaChave = !recCanais[i].chave[0];
+      int eVolatilBc = !strncmp(recCanais[i].id, "bestcine_tv_", 12);
       if (!precisaChave && !eVolatilBc) continue;
       for (j = 0; j < nCanais; j++) {
-        if (!strcmp(canais[j].id, rec[i].id)) {
+        if (!strcmp(canais[j].id, recCanais[i].id)) {
           if (precisaChave) {
-            snprintf(rec[i].chave, sizeof rec[i].chave, "%s", chaveDo(&canais[j]));
+            snprintf(recCanais[i].chave, sizeof recCanais[i].chave, "%s", chaveDo(&canais[j]));
             mudou = 1;
           }
           if (eVolatilBc) {
             char estavel[128];
             favIdEstavel(&canais[j], estavel, sizeof estavel);
-            if (estavel[0] && strcmp(estavel, rec[i].id)) {
-              snprintf(rec[i].id, sizeof rec[i].id, "%s", estavel);
+            if (estavel[0] && strcmp(estavel, recCanais[i].id)) {
+              snprintf(recCanais[i].id, sizeof recCanais[i].id, "%s", estavel);
               mudou = 1;
             }
           }
@@ -1560,12 +1560,12 @@ static void recReconstruir(void) {
     if (mudou) recGravar();
   }
   nRecOrd = 0;
-  for (i = 0; i < nRec && nRecOrd < G_MAX_REC; i++) {
+  for (i = 0; i < nRecCanais && nRecOrd < G_MAX_REC_CANAIS; i++) {
     int melhor = -1;
     for (j = 0; j < nCanais; j++) {
       int ex = 0;
       if (!fonteVisivel(canais[j].fonte) || categoriaOculta(canais[j].cat)) continue;
-      if (!recCasaCanal(&rec[i], &canais[j], &ex)) continue;
+      if (!recCasaCanal(&recCanais[i], &canais[j], &ex)) continue;
       if (ex) { melhor = j; break; }
       if (melhor < 0) melhor = j;
     }
@@ -2443,10 +2443,10 @@ void guia_fonte_esquecer(const char *chave) {
   for (i = 0, w = 0; i < nFav; i++)
     if (strcmp(fav[i].chave, chave)) fav[w++] = fav[i];
   if (w != nFav) { nFav = w; favGravar(); }
-  if (!recLido) recLer();
-  for (i = 0, w = 0; i < nRec; i++)
-    if (strcmp(rec[i].chave, chave)) rec[w++] = rec[i];
-  if (w != nRec) { nRec = w; recGravar(); }
+  if (!recCanaisLido) recLer();
+  for (i = 0, w = 0; i < nRecCanais; i++)
+    if (strcmp(recCanais[i].chave, chave)) recCanais[w++] = recCanais[i];
+  if (w != nRecCanais) { nRecCanais = w; recGravar(); }
   for (i = 0; i < nLtvF; i++)
     if (!strcmp(ltvF[i].chave, chave)) {
       int k, w;
@@ -3118,7 +3118,7 @@ void guia_carregar(void) {
     ltv_urls_carregar(perfilPrefs);
   }
   if (!favLido) favLer();
-  if (!recLido) recLer();
+  if (!recCanaisLido) recLer();
   if (!modoLido) modoLer();
   if (!previewLido) previewLer();
   // O TETO DA TV (M2): pela plataforma e pela RAM que o tex_cache ja mediu.
@@ -8360,7 +8360,7 @@ void guia_desenhar(Uint32 agora) {
 // mostra NA HORA ao abrir (cacheLer); ler aqui nao dispara carga nem EPG.
 void guia_preparar_busca(void) {
   if (!favLido) favLer();   // como guia_carregar: empacotar monta os favoritos
-  if (!recLido) recLer();
+  if (!recCanaisLido) recLer();
   if (!cacheLido) { cacheLido = 1; if (estado == G_PARADO && nCanais == 0) cacheLer(); }
 }
 
@@ -8394,8 +8394,8 @@ void guia_abrir_sessao(void) {
   // pedido e o desenho descarta o resultado pela geracao da abertura.
   cargaCancelada = 1;
   estado = G_PARADO; recarregarPend = 0; recargaDoPainel = 0;
-  nCanais = nCats = nFontes = nSabe = nFav = nFavOrd = nRec = nRecOrd = 0;
-  fontesOk = cacheLido = favLido = recLido = modoLido = previewLido = 0;
+  nCanais = nCats = nFontes = nSabe = nFav = nFavOrd = nRecCanais = nRecOrd = 0;
+  fontesOk = cacheLido = favLido = recCanaisLido = modoLido = previewLido = 0;
   modoLista = previewLigado = 0; assinaturaPublicada = 0;
   falhas = xtFalha = xtHttp = 0;
   memset(&corte, 0, sizeof corte);
