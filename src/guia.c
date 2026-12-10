@@ -916,7 +916,7 @@ static void vistaMontar(void);
 static void recReconstruir(void);
 
 // --- recem assistidos (ultimos 10 canais, local por perfil) -----------------
-static void recLerTexto(const char *t) {
+static void recCanaisLerTexto(const char *t) {
   while (t && *t && nRecCanais < G_MAX_REC_CANAIS) {
     const char *fim = t + strcspn(t, "\n");
     char linha[256];
@@ -939,15 +939,15 @@ static void recLerTexto(const char *t) {
   }
 }
 
-static void recLer(void) {
+static void recCanaisLer(void) {
   char nome[48];
   arquivoPerfil("ltv-rec", nome, sizeof nome);
   char *t = dados_ler(nome);
   recCanaisLido = 1;
-  if (t) { recLerTexto(t); free(t); }
+  if (t) { recCanaisLerTexto(t); free(t); }
 }
 
-static void recGravar(void) {
+static void recCanaisGravar(void) {
   size_t cap = (size_t)G_MAX_REC_CANAIS * 168 + 16;
   char *buf = (char *)malloc(cap);
   if (!buf) return;
@@ -993,7 +993,7 @@ static void recRegistrar(const GCanal *c) {
   int i, w = 0;
   GFav novo;
   if (!c || !c->id || !c->id[0]) return;
-  if (!recCanaisLido) recLer();
+  if (!recCanaisLido) recCanaisLer();
   ch = chaveDo(c);
   favIdEstavel(c, estavel, sizeof estavel);
   if (!estavel[0]) return;
@@ -1012,7 +1012,7 @@ static void recRegistrar(const GCanal *c) {
   if (w > 0) memmove(&recCanais[1], &recCanais[0], sizeof recCanais[0] * (size_t)w);
   recCanais[0] = novo;
   nRecCanais = w + 1;
-  recGravar();
+  recCanaisGravar();
   recReconstruir();
 }
 
@@ -1557,7 +1557,7 @@ static void recReconstruir(void) {
         }
       }
     }
-    if (mudou) recGravar();
+    if (mudou) recCanaisGravar();
   }
   nRecOrd = 0;
   for (i = 0; i < nRecCanais && nRecOrd < G_MAX_REC_CANAIS; i++) {
@@ -2443,10 +2443,10 @@ void guia_fonte_esquecer(const char *chave) {
   for (i = 0, w = 0; i < nFav; i++)
     if (strcmp(fav[i].chave, chave)) fav[w++] = fav[i];
   if (w != nFav) { nFav = w; favGravar(); }
-  if (!recCanaisLido) recLer();
+  if (!recCanaisLido) recCanaisLer();
   for (i = 0, w = 0; i < nRecCanais; i++)
     if (strcmp(recCanais[i].chave, chave)) recCanais[w++] = recCanais[i];
-  if (w != nRecCanais) { nRecCanais = w; recGravar(); }
+  if (w != nRecCanais) { nRecCanais = w; recCanaisGravar(); }
   for (i = 0; i < nLtvF; i++)
     if (!strcmp(ltvF[i].chave, chave)) {
       int k, w;
@@ -3118,7 +3118,7 @@ void guia_carregar(void) {
     ltv_urls_carregar(perfilPrefs);
   }
   if (!favLido) favLer();
-  if (!recCanaisLido) recLer();
+  if (!recCanaisLido) recCanaisLer();
   if (!modoLido) modoLer();
   if (!previewLido) previewLer();
   // O TETO DA TV (M2): pela plataforma e pela RAM que o tex_cache ja mediu.
@@ -8360,7 +8360,7 @@ void guia_desenhar(Uint32 agora) {
 // mostra NA HORA ao abrir (cacheLer); ler aqui nao dispara carga nem EPG.
 void guia_preparar_busca(void) {
   if (!favLido) favLer();   // como guia_carregar: empacotar monta os favoritos
-  if (!recCanaisLido) recLer();
+  if (!recCanaisLido) recCanaisLer();
   if (!cacheLido) { cacheLido = 1; if (estado == G_PARADO && nCanais == 0) cacheLer(); }
 }
 
