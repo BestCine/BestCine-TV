@@ -24,14 +24,15 @@
 
 #define BC_CAT_TODOS   0
 #define BC_CAT_FAV     1
-#define BC_CAT_JOGOS   2
-#define BC_CAT_BASE    3
+#define BC_CAT_REC     2
+#define BC_CAT_JOGOS   3
+#define BC_CAT_BASE    4
 
 #define BC_JOGO_H_FECHADO 152.0f
 #define BC_JOGO_H_ABERTO  220.0f
 #define BC_JOGO_GAP        14.0f
 
-static int    bcCatSel;      // 0 = Todos, 1 = Favoritos, 2 = Jogos de hoje, 3.. = cats[k]
+static int    bcCatSel;      // 0 = Todos, 1 = Favoritos, 2 = Recem assistidos, 3 = Jogos de hoje, 4.. = cats[k]
 static int    bcZona = 1;    // 0 = sidebar, 1 = grade/jogos, 2 = botoes topo, 3 = filtro esportes
 static int    bcGridFoco;
 static int    bcJogoSel;
@@ -215,6 +216,7 @@ static int bcTotalCats(void) { return BC_CAT_BASE + nCats; }
 static int bcCatContagem(int idx) {
   if (idx == BC_CAT_TODOS) return nCanais;
   if (idx == BC_CAT_FAV) return nFavOrd;
+  if (idx == BC_CAT_REC) return nRecOrd;
   if (idx == BC_CAT_JOGOS) {
     bcJogosAtualizarDisponiveis();
     return bcJogosDispN;
@@ -226,6 +228,7 @@ static int bcCatContagem(int idx) {
 static const char *bcCatNome(int idx) {
   if (idx == BC_CAT_TODOS) return i18n("Todos");
   if (idx == BC_CAT_FAV) return "\xe2\x98\x85 Favoritos";
+  if (idx == BC_CAT_REC) return i18n("Recém assistidos");
   if (idx == BC_CAT_JOGOS) return "Jogos de hoje";
   if (idx >= BC_CAT_BASE && idx - BC_CAT_BASE < nCats) return cats[idx - BC_CAT_BASE].nome;
   return "";
@@ -240,6 +243,7 @@ static GCanal *bcListaCanal(int idx) {
   if (idx < 0 || bcCatSel == BC_CAT_JOGOS) return NULL;
   if (bcCatSel == BC_CAT_TODOS) return idx < nCanais ? &canais[idx] : NULL;
   if (bcCatSel == BC_CAT_FAV) return idx < nFavOrd ? &canais[favOrd[idx]] : NULL;
+  if (bcCatSel == BC_CAT_REC) return idx < nRecOrd ? &canais[recOrd[idx]] : NULL;
   if (bcCatSel >= BC_CAT_BASE && bcCatSel - BC_CAT_BASE < nCats) {
     int k = bcCatSel - BC_CAT_BASE;
     return idx < catN[k] ? &canais[catIni[k] + idx] : NULL;
@@ -1055,16 +1059,21 @@ static void bcGradeDesenhar(float a, Uint32 agora) {
       {
         float nx = r.x + 16.0f;
         float maxW = r.w - 38.0f - (float)tc.w;
-        if (i == BC_CAT_JOGOS) {
+        if (i == BC_CAT_REC) {
+          gfx_icone((GfxRect){ nx, r.y + (r.h - 20.0f) * 0.5f, 20.0f, 20.0f },
+                    "aj_clock", sel ? 1.0f : 0.45f, sel ? 1.0f : 0.78f, sel ? 1.0f : 1.0f, a);
+          nx += 28.0f;
+          maxW -= 28.0f;
+        } else if (i == BC_CAT_JOGOS) {
           gfx_icone((GfxRect){ nx, r.y + (r.h - 20.0f) * 0.5f, 20.0f, 20.0f },
                     "aj_calendar", sel ? 1.0f : 0.36f, sel ? 1.0f : 0.85f, sel ? 1.0f : 0.78f, a);
           nx += 28.0f;
           maxW -= 28.0f;
         }
         tn = txt_linha_corta(TXT_CAPTION, bcCatNome(i),
-                             sel ? 255 : (i == BC_CAT_FAV ? 250 : (i == BC_CAT_JOGOS ? 153 : 210)),
-                             sel ? 255 : (i == BC_CAT_FAV ? 204 : (i == BC_CAT_JOGOS ? 246 : 218)),
-                             sel ? 255 : (i == BC_CAT_FAV ? 21  : (i == BC_CAT_JOGOS ? 228 : 230)),
+                             sel ? 255 : (i == BC_CAT_FAV ? 250 : (i == BC_CAT_REC ? 147 : (i == BC_CAT_JOGOS ? 153 : 210))),
+                             sel ? 255 : (i == BC_CAT_FAV ? 204 : (i == BC_CAT_REC ? 197 : (i == BC_CAT_JOGOS ? 246 : 218))),
+                             sel ? 255 : (i == BC_CAT_FAV ? 21  : (i == BC_CAT_REC ? 253 : (i == BC_CAT_JOGOS ? 228 : 230))),
                              255, maxW);
         txt_desenhar_alpha(tn, nx, r.y + (r.h - (float)tn.h) * 0.5f, a);
       }
@@ -1129,9 +1138,11 @@ static void bcGradeDesenhar(float a, Uint32 agora) {
   if (n == 0) {
     const char *msg = (estado == G_BAIXANDO)
       ? "Carregando canais BestCine…"
-      : (bcCatSel == 1)
+      : (bcCatSel == BC_CAT_FAV)
         ? "Nenhum canal favorito ainda. Segure OK sobre qualquer canal para adicionar aos Favoritos."
-        : "Nenhum canal disponível nesta categoria.";
+        : (bcCatSel == BC_CAT_REC)
+          ? "Nenhum canal assistido recentemente. Os 10 últimos canais assistidos aparecem aqui."
+          : "Nenhum canal disponível nesta categoria.";
     TxtLinha l = txt_linha_corta(TXT_BODY, msg, 160, 174, 192, 255, BC_MAIN_W - 80.0f);
     txt_desenhar_alpha(l, BC_MAIN_X + (BC_MAIN_W - (float)l.w) * 0.5f, BC_GRID_TOP + 220.0f, a);
   } else {

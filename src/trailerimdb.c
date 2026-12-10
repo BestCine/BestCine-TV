@@ -38,7 +38,11 @@ typedef struct {
 static Entrada tab[TR_MAX];
 static int nTab, prox, emVooTotal;
 static SDL_mutex *mtx;
-#define TR_MAX_CONCORRENTES 2
+#define TR_MAX_CONCORRENTES 4
+
+typedef struct { char chave[32]; int serie; } PedidoImdb;
+static PedidoImdb pendente;
+static int temPendente;
 
 static void trancar(void)   { if (!mtx) mtx = SDL_CreateMutex(); SDL_LockMutex(mtx); }
 static void destrancar(void){ SDL_UnlockMutex(mtx); }
@@ -149,7 +153,35 @@ static int escolher(const char *json, Entrada *e) {
   return e->n ? e->alt[0] : 0;
 }
 
-typedef struct { char chave[32]; int serie; } PedidoImdb;
+static void *buscar(void *arg);
+
+static int iniciarBuscaTrancado(Entrada *e, const PedidoImdb *src) {
+  PedidoImdb *ped;
+  pthread_t f;
+  if (!e || !src || e->emVoo || valido(e) || emVooTotal >= TR_MAX_CONCORRENTES) {
+    destrancar();
+    return 0;
+  }
+  ped = calloc(1, sizeof *ped);
+  if (!ped) {
+    destrancar();
+    return 0;
+  }
+  *ped = *src;
+  e->emVoo = 1; e->respondeu = 0;
+  emVooTotal++;
+  destrancar();
+  if (pthread_create(&f, NULL, buscar, ped) == 0) {
+    pthread_detach(f);
+    return 1;
+  }
+  free(ped);
+  trancar();
+  e->emVoo = 0;
+  if (emVooTotal > 0) emVooTotal--;
+  destrancar();
+  return 0;
+}
 
 static void resolverImdbDeTmdb(long tmdbId, int serie, char *dst, size_t cap) {
   const char *ck = NULL;
@@ -225,6 +257,17 @@ static void *buscar(void *arg) {
   // vale um dia. Com trailer: vale ate a assinatura vencer.
   e->expira = !corpo ? 0 : e->n ? expiraDe(e->url[0]) : (long)time(NULL) + 86400;
   if (corpo) gravarDisco(e);
+  if (temPendente && emVooTotal < TR_MAX_CONCORRENTES) {
+    PedidoImdb proxPed = pendente;
+    Entrada *pe;
+    temPendente = 0;
+    pe = reservar(proxPed.chave);
+    if (!pe->emVoo && !valido(pe)) {
+      free(corpo);
+      iniciarBuscaTrancado(pe, &proxPed);
+      return NULL;
+    }
+  }
   destrancar();
   free(corpo);
   return NULL;
@@ -232,26 +275,27 @@ static void *buscar(void *arg) {
 
 void trailerimdb_pedir_tipo(const char *imdb, int serie) {
   Entrada *e;
-  pthread_t f;
-  PedidoImdb *ped;
+  PedidoImdb req;
   char chave[32];
   if (!imdb || (strncmp(imdb, "tt", 2) && strncmp(imdb, "tmdb:", 5))) return;
   idbase_copiar(imdb, chave, sizeof chave);
   if (!chave[0]) return;
+  memset(&req, 0, sizeof req);
+  snprintf(req.chave, sizeof req.chave, "%s", chave);
+  req.serie = serie ? 1 : 0;
   trancar();
   e = reservar(chave);
   if (!e->respondeu && !e->emVoo && lerDisco(e)) e->respondeu = 1;
   if (e->emVoo || valido(e)) { destrancar(); return; }
-  if (emVooTotal >= TR_MAX_CONCORRENTES) { destrancar(); return; }
-  e->emVoo = 1; e->respondeu = 0;
-  emVooTotal++;
-  destrancar();
-  ped = calloc(1, sizeof *ped);
-  if (!ped) { trancar(); e->emVoo = 0; if (emVooTotal > 0) emVooTotal--; destrancar(); return; }
-  snprintf(ped->chave, sizeof ped->chave, "%s", chave);
-  ped->serie = serie ? 1 : 0;
-  if (pthread_create(&f, NULL, buscar, ped) == 0) pthread_detach(f);
-  else { free(ped); trancar(); e->emVoo = 0; if (emVooTotal > 0) emVooTotal--; destrancar(); }
+  // Se o pool estiver cheio enquanto o usuario percorre cards rapido, guarda o
+  // pedido mais recente para disparar assim que uma vaga abrir.
+  if (emVooTotal >= TR_MAX_CONCORRENTES) {
+    pendente = req;
+    temPendente = 1;
+    destrancar();
+    return;
+  }
+  iniciarBuscaTrancado(e, &req);
 }
 
 void trailerimdb_pedir(const char *imdb) {

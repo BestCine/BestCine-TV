@@ -38,7 +38,11 @@ typedef struct {
 static Entrada tab[TA_MAX];
 static int nTab, prox, emVooTotal;
 static SDL_mutex *mtx;
-#define TA_MAX_CONCORRENTES 2
+#define TA_MAX_CONCORRENTES 4
+
+typedef struct { char imdb[32], titulo[200], meta[96]; int serie; } Pedido;
+static Pedido pendente;
+static int temPendente;
 
 #define UTS_HOST "https://tv.apple.com/api/uts/v3"
 #define UTS_QUERY "caller=web&sf=143441&v=76&pfm=appletv&locale=en-US&l=en&utsk=6e3013c6d6fae3c2::::::235656c069bb0efb"
@@ -519,7 +523,35 @@ static int hlsDe(const char *id, int serie, char *url, unsigned tam) {
   return ok;
 }
 
-typedef struct { char imdb[32], titulo[200], meta[96]; int serie; } Pedido;
+static void *buscar(void *arg);
+
+static int iniciarBuscaTrancado(Entrada *e, const Pedido *src) {
+  Pedido *p;
+  pthread_t f;
+  if (!e || !src || e->emVoo || valido(e) || emVooTotal >= TA_MAX_CONCORRENTES) {
+    destrancar();
+    return 0;
+  }
+  p = calloc(1, sizeof *p);
+  if (!p) {
+    destrancar();
+    return 0;
+  }
+  *p = *src;
+  e->emVoo = 1; e->respondeu = 0;
+  emVooTotal++;
+  destrancar();
+  if (pthread_create(&f, NULL, buscar, p) == 0) {
+    pthread_detach(f);
+    return 1;
+  }
+  free(p);
+  trancar();
+  e->emVoo = 0;
+  if (emVooTotal > 0) emVooTotal--;
+  destrancar();
+  return 0;
+}
 
 static void *buscar(void *arg) {
   Pedido *p = arg;
@@ -576,8 +608,21 @@ static void *buscar(void *arg) {
   // titulo para refazer a escolha custaria ~80 KB x TA_MAX de heap na TV.
   if (url[0]) { snprintf(e->toca, sizeof e->toca, "%s", midia); e->tocaQual = ajustes_trailer_qualidade(); }
 #endif
-  e->expira = semResposta ? 0 : (long)time(NULL) + (url[0] ? 3600 : 12 * 3600);
-  if (!semResposta) gravarDisco(e);
+  // Sem ano em `meta`: nao grava cache negativo de 12 h no disco, porque o item
+  // pode ganhar metadados/ano logo depois (enriquecimento/detalhe).
+  e->expira = (semResposta || !ano) ? 0 : (long)time(NULL) + (url[0] ? 3600 : 12 * 3600);
+  if (!semResposta && ano) gravarDisco(e);
+  if (temPendente && emVooTotal < TA_MAX_CONCORRENTES) {
+    Pedido proxPed = pendente;
+    Entrada *pe;
+    temPendente = 0;
+    pe = reservar(proxPed.imdb);
+    if (!pe->emVoo && !valido(pe)) {
+      free(p);
+      iniciarBuscaTrancado(pe, &proxPed);
+      return NULL;
+    }
+  }
   destrancar();
   free(p);
   return NULL;
@@ -585,9 +630,13 @@ static void *buscar(void *arg) {
 
 void trailerapple_pedir(const char *imdb, const char *titulo, const char *meta, int serie) {
   Entrada *e;
-  Pedido *p;
-  pthread_t f;
+  Pedido req;
   if (!imdb || !imdb[0] || !titulo || !titulo[0]) return;
+  memset(&req, 0, sizeof req);
+  snprintf(req.imdb, sizeof req.imdb, "%s", imdb);
+  snprintf(req.titulo, sizeof req.titulo, "%s", titulo);
+  snprintf(req.meta, sizeof req.meta, "%s", meta ? meta : "");
+  req.serie = serie;
   trancar();
   e = reservar(imdb);
   if (!e->respondeu && !e->emVoo && lerDisco(e)) {
@@ -606,18 +655,16 @@ void trailerapple_pedir(const char *imdb, const char *titulo, const char *meta, 
 #endif
   }
   if (e->emVoo || valido(e)) { destrancar(); return; }
-  if (emVooTotal >= TA_MAX_CONCORRENTES) { destrancar(); return; }
-  e->emVoo = 1; e->respondeu = 0;
-  emVooTotal++;
-  destrancar();
-  p = calloc(1, sizeof *p);
-  if (!p) { trancar(); e->emVoo = 0; if (emVooTotal > 0) emVooTotal--; destrancar(); return; }
-  snprintf(p->imdb, sizeof p->imdb, "%s", imdb);
-  snprintf(p->titulo, sizeof p->titulo, "%s", titulo);
-  snprintf(p->meta, sizeof p->meta, "%s", meta ? meta : "");
-  p->serie = serie;
-  if (pthread_create(&f, NULL, buscar, p) == 0) pthread_detach(f);
-  else { free(p); trancar(); e->emVoo = 0; if (emVooTotal > 0) emVooTotal--; destrancar(); }
+  // Se o pool estiver cheio enquanto o usuario navega rapido pelos cards, guarda
+  // o pedido mais recente para disparar assim que qualquer vaga abrir (em vez de
+  // descartar o card atual silenciosamente).
+  if (emVooTotal >= TA_MAX_CONCORRENTES) {
+    pendente = req;
+    temPendente = 1;
+    destrancar();
+    return;
+  }
+  iniciarBuscaTrancado(e, &req);
 }
 
 const char *trailerapple_url(const char *imdb) {

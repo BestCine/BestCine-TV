@@ -6379,6 +6379,18 @@ static void home_trailer_passo_(int topo, float dt, Uint32 agora) {
         heroTrailerFonteFalhou();
       }
     } else {
+      // No foco de cartaz (!focoHero) nao existe rotacao automatica de carrossel:
+      // se Apple ou IMDb ainda estiverem em voo em rede lenta da TV (2-3 chamadas
+      // HTTPS), aguarda ate +8 s antes de desistir definitivamente do card.
+      int aj = trailerfonte_ajuste();
+      int appleEmVoo = (aj != TRF_IMDB && aj != TRF_YOUTUBE) &&
+          !(heroTrailerFalhas & (1u << TRF_APPLE)) && !trailerapple_respondeu(ci->imdb);
+      int imdbEmVoo = (aj != TRF_APPLE && aj != TRF_YOUTUBE) &&
+          (!trailerfonte_tizen() || trailerfonte_imdb_tizen()) &&
+          !(heroTrailerFalhas & (1u << TRF_IMDB)) && !trailerimdb_respondeu(ci->imdb);
+      if (!focoHero && (appleEmVoo || imdbEmVoo) && decorrido < heroTrailerMaxEspera() + 8000u) {
+        goto trailer_hero_fim;
+      }
       // Sem fonte depois do orçamento, deixa a arte e o carrossel seguirem.
       printf("[trailer] hero: sem fonte em %u ms (ajuste %d, apple %s), fica a arte\n", decorrido,
              trailerfonte_ajuste(),

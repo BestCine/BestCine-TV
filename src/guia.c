@@ -735,6 +735,9 @@ static char *lerPerfil(const char *tipo) {
 typedef struct { char chave[LTV_CHAVE]; char id[128]; } GFav;
 static GFav fav[G_MAX_FAV]; static int nFav, favLido, favLegado;
 static int  favOrd[G_MAX_FAV];  static int nFavOrd;   // indices em canais[]
+#define G_MAX_REC 10
+static GFav rec[G_MAX_REC]; static int nRec, recLido;
+static int  recOrd[G_MAX_REC]; static int nRecOrd;   // indices em canais[], mais recente primeiro
 
 // Chave estavel para canais BestCine TV: o servidor emite `bestcine_tv_<index>`
 // (indice numerico volatil que muda quando a lista e atualizada). Guardamos
@@ -910,6 +913,108 @@ static void favAplicar(void) {
 }
 
 static void vistaMontar(void);
+static void recReconstruir(void);
+
+// --- recem assistidos (ultimos 10 canais, local por perfil) -----------------
+static void recLerTexto(const char *t) {
+  while (t && *t && nRec < G_MAX_REC) {
+    const char *fim = t + strcspn(t, "\n");
+    char linha[256];
+    size_t k = (size_t)(fim - t);
+    if (k < sizeof linha) {
+      memcpy(linha, t, k); linha[k] = 0;
+      if (ltv_fav_linha(linha, rec[nRec].chave, sizeof rec[nRec].chave, rec[nRec].id, sizeof rec[nRec].id)) {
+        int dup = 0;
+        for (int i = 0; i < nRec; i++) {
+          if (!strcmp(rec[i].id, rec[nRec].id) &&
+              (!rec[i].chave[0] || !rec[nRec].chave[0] || !strcmp(rec[i].chave, rec[nRec].chave))) {
+            dup = 1;
+            break;
+          }
+        }
+        if (!dup) nRec++;
+      }
+    }
+    t = *fim ? fim + 1 : fim;
+  }
+}
+
+static void recLer(void) {
+  char nome[48];
+  arquivoPerfil("ltv-rec", nome, sizeof nome);
+  char *t = dados_ler(nome);
+  recLido = 1;
+  if (t) { recLerTexto(t); free(t); }
+}
+
+static void recGravar(void) {
+  size_t cap = (size_t)G_MAX_REC * 168 + 16;
+  char *buf = (char *)malloc(cap);
+  if (!buf) return;
+  size_t n = 0;
+  for (int i = 0; i < nRec && n + 168 < cap; i++)
+    n += (size_t)snprintf(buf + n, cap - n, "%s\t%s\n", rec[i].chave, rec[i].id);
+  buf[n] = 0;
+  char nome[48];
+  arquivoPerfil("ltv-rec", nome, sizeof nome);
+  dados_gravar(nome, buf);
+  free(buf);
+}
+
+static int recCasaCanal(const GFav *r, const GCanal *c, int *exato) {
+  char estavel[128], nomeN[96], candNome[96];
+  const char *ch;
+  if (exato) *exato = 0;
+  if (!r || !r->id[0] || !c || !c->id || !c->id[0]) return 0;
+  favIdEstavel(c, estavel, sizeof estavel);
+  if (!strncmp(r->id, "bc_ch::", 7) || !strncmp(r->id, "bcname:", 7)) {
+    if (!strcmp(r->id, estavel)) {
+      if (exato) *exato = 1;
+      return 1;
+    }
+    favNormParte(c->nome ? c->nome : "", nomeN, sizeof nomeN);
+    if (nomeN[0] && favExtrairNomeEstavel(r->id, candNome, sizeof candNome) &&
+        !strcmp(candNome, nomeN)) {
+      return 1;
+    }
+    return 0;
+  }
+  ch = chaveDo(c);
+  if (!strcmp(r->id, c->id) && (!r->chave[0] || !strcmp(r->chave, ch))) {
+    if (exato) *exato = 1;
+    return 1;
+  }
+  return 0;
+}
+
+static void recRegistrar(const GCanal *c) {
+  char estavel[128];
+  const char *ch;
+  int i, w = 0;
+  GFav novo;
+  if (!c || !c->id || !c->id[0]) return;
+  if (!recLido) recLer();
+  ch = chaveDo(c);
+  favIdEstavel(c, estavel, sizeof estavel);
+  if (!estavel[0]) return;
+  memset(&novo, 0, sizeof novo);
+  snprintf(novo.chave, sizeof novo.chave, "%s", ch ? ch : "");
+  snprintf(novo.id, sizeof novo.id, "%s", estavel);
+
+  for (i = 0; i < nRec; i++) {
+    int ex = 0;
+    if (!strcmp(rec[i].id, novo.id) &&
+        (!rec[i].chave[0] || !novo.chave[0] || !strcmp(rec[i].chave, novo.chave))) continue;
+    if (recCasaCanal(&rec[i], c, &ex) && (ex || !strncmp(rec[i].id, "bcname:", 7))) continue;
+    rec[w++] = rec[i];
+  }
+  if (w >= G_MAX_REC) w = G_MAX_REC - 1;
+  if (w > 0) memmove(&rec[1], &rec[0], sizeof rec[0] * (size_t)w);
+  rec[0] = novo;
+  nRec = w + 1;
+  recGravar();
+  recReconstruir();
+}
 
 // --- Sincronizacao de favoritos de TV com a conta BestCine (/api/app/tv-favorites) ---
 static pthread_mutex_t favNuvemTrava = PTHREAD_MUTEX_INITIALIZER;
@@ -1364,6 +1469,8 @@ static int recInstalado(const GRec *r) {
 // decisao 1), -2 "Favoritos", k = so a fonte k. Guardado so na sessao.
 #define G_FILTRO_TODAS (-1)
 #define G_FILTRO_FAV   (-2)
+#define G_FILTRO_REC   (-3)
+#define G_FONTES_FIXOS 3
 static int filtro = G_FILTRO_TODAS;
 static int focoLin, focoCol;           // definidos de novo no estado de tela
 static char filtroChave[LTV_CHAVE];   // a fonte do filtro sobrevive a republicacao
@@ -1378,14 +1485,20 @@ static int *zapL; static int nZapL, capZapL;
 static int mostraFav(void) {
   return nFavOrd > 0 && (filtro == G_FILTRO_TODAS || filtro == G_FILTRO_FAV);
 }
-static int nLinhas(void) { return nVis + (mostraFav() ? 1 : 0); }
+static int mostraRec(void) {
+  return nRecOrd > 0 && filtro == G_FILTRO_REC;
+}
+static int nLinhas(void) { return nVis + (mostraFav() || mostraRec() ? 1 : 0); }
 static int linhaEhFav(int l) { return mostraFav() && l == 0; }
-static int linhaCatDe(int l) {  // indice em cats[], -1 = favoritos
-  return linhaEhFav(l) ? -1 : vis[l - (mostraFav() ? 1 : 0)];
+static int linhaEhRec(int l) { return mostraRec() && l == 0; }
+static int linhaCatDe(int l) {  // indice em cats[], -1 = favoritos ou recentes
+  return (linhaEhFav(l) || linhaEhRec(l)) ? -1 : vis[l - (mostraFav() || mostraRec() ? 1 : 0)];
 }
 static int linhaN(int l) {
   if (l < 0 || l >= nLinhas()) return 0;
-  return linhaEhFav(l) ? nFavOrd : catN[linhaCatDe(l)];
+  if (linhaEhFav(l)) return nFavOrd;
+  if (linhaEhRec(l)) return nRecOrd;
+  return catN[linhaCatDe(l)];
 }
 // "Esportes · Xtream" em Todas quando ha mais de uma fonte (decisao 2: grupos
 // de mesmo nome de fontes diferentes sao linhas diferentes, e a tela diz qual).
@@ -1394,6 +1507,7 @@ static const char *linhaNome(int l) {
   int c;
   if (l < 0 || l >= nLinhas()) return "";
   if (linhaEhFav(l)) return i18n("Favoritos");
+  if (linhaEhRec(l)) return i18n("Recém assistidos");
   if (!vis || !cats) return "";
   c = linhaCatDe(l);
   if (c < 0 || c >= nCats) return "";
@@ -1406,6 +1520,7 @@ static const char *linhaNome(int l) {
 static GCanal *linhaItem(int l, int c) {
   if (c < 0 || c >= linhaN(l)) return NULL;
   if (linhaEhFav(l)) return &canais[favOrd[c]];
+  if (linhaEhRec(l)) return &canais[recOrd[c]];
   return &canais[catIni[linhaCatDe(l)] + c];
 }
 
@@ -1415,6 +1530,50 @@ static int vetorCabe(int **v, int *cap, int n) {
     if (!no) return 0;
     *v = no; *cap = n + 64; }
   return 1;
+}
+
+static void recReconstruir(void) {
+  int i, j, k, mudou = 0;
+  if (nCanais > 0) {
+    for (i = 0; i < nRec; i++) {
+      int precisaChave = !rec[i].chave[0];
+      int eVolatilBc = !strncmp(rec[i].id, "bestcine_tv_", 12);
+      if (!precisaChave && !eVolatilBc) continue;
+      for (j = 0; j < nCanais; j++) {
+        if (!strcmp(canais[j].id, rec[i].id)) {
+          if (precisaChave) {
+            snprintf(rec[i].chave, sizeof rec[i].chave, "%s", chaveDo(&canais[j]));
+            mudou = 1;
+          }
+          if (eVolatilBc) {
+            char estavel[128];
+            favIdEstavel(&canais[j], estavel, sizeof estavel);
+            if (estavel[0] && strcmp(estavel, rec[i].id)) {
+              snprintf(rec[i].id, sizeof rec[i].id, "%s", estavel);
+              mudou = 1;
+            }
+          }
+          break;
+        }
+      }
+    }
+    if (mudou) recGravar();
+  }
+  nRecOrd = 0;
+  for (i = 0; i < nRec && nRecOrd < G_MAX_REC; i++) {
+    int melhor = -1;
+    for (j = 0; j < nCanais; j++) {
+      int ex = 0;
+      if (!fonteVisivel(canais[j].fonte) || categoriaOculta(canais[j].cat)) continue;
+      if (!recCasaCanal(&rec[i], &canais[j], &ex)) continue;
+      if (ex) { melhor = j; break; }
+      if (melhor < 0) melhor = j;
+    }
+    if (melhor < 0) continue;
+    for (k = 0; k < nRecOrd && recOrd[k] != melhor; k++) {}
+    if (k < nRecOrd) continue;
+    recOrd[nRecOrd++] = melhor;
+  }
 }
 
 static void vistaMontar(void) {
@@ -1428,12 +1587,14 @@ static void vistaMontar(void) {
   nFavOrd=0;
   for(i=0;i<nCanais && nFavOrd<G_MAX_FAV;i++)
     if(canais[i].fav && fonteVisivel(canais[i].fonte) && !categoriaOculta(canais[i].cat))favOrd[nFavOrd++]=i;
+  recReconstruir();
   nVis = 0; nZapL = 0;
   if (!vetorCabe(&vis, &capVis, nCats) || !vetorCabe(&zapL, &capZapL, nCanais)) return;
-  if (filtro != G_FILTRO_FAV)
+  if (filtro != G_FILTRO_FAV && filtro != G_FILTRO_REC)
     for (i = 0; i < nCats; i++)
       if (catN[i] > 0 && fonteVisivel(cats[i].fonte) && !categoriaOculta(i) && (filtro < 0 || cats[i].fonte == filtro)) vis[nVis++] = i;
   if (filtro == G_FILTRO_FAV) for (i = 0; i < nFavOrd; i++) zapL[nZapL++] = favOrd[i];
+  else if (filtro == G_FILTRO_REC) for (i = 0; i < nRecOrd; i++) zapL[nZapL++] = recOrd[i];
   else
     for (i = 0; i < nCanais; i++)
       if (fonteVisivel(canais[i].fonte) && !categoriaOculta(canais[i].cat) && (filtro < 0 || canais[i].fonte == filtro)) zapL[nZapL++] = i;
@@ -2282,6 +2443,10 @@ void guia_fonte_esquecer(const char *chave) {
   for (i = 0, w = 0; i < nFav; i++)
     if (strcmp(fav[i].chave, chave)) fav[w++] = fav[i];
   if (w != nFav) { nFav = w; favGravar(); }
+  if (!recLido) recLer();
+  for (i = 0, w = 0; i < nRec; i++)
+    if (strcmp(rec[i].chave, chave)) rec[w++] = rec[i];
+  if (w != nRec) { nRec = w; recGravar(); }
   for (i = 0; i < nLtvF; i++)
     if (!strcmp(ltvF[i].chave, chave)) {
       int k, w;
@@ -2953,6 +3118,7 @@ void guia_carregar(void) {
     ltv_urls_carregar(perfilPrefs);
   }
   if (!favLido) favLer();
+  if (!recLido) recLer();
   if (!modoLido) modoLer();
   if (!previewLido) previewLer();
   // O TETO DA TV (M2): pela plataforma e pela RAM que o tex_cache ja mediu.
@@ -3649,6 +3815,7 @@ int guia_item_do_canal(const char *id, const char *nome, const char *base, CatIt
 
 static void pedirCanal(GCanal *c) {
   if (!c || pediuCanal) return;
+  recRegistrar(c);
   // OK NO CANAL QUE JA TOCA (no preview, ou atras da faixa): tela cheia com o
   // MESMO fluxo, sem recarregar nada. Qualquer outro canal abre pelo caminho
   // de sempre — o player_abrir da sessao nova solta o preview.
@@ -3695,7 +3862,8 @@ static int zapAlvo(const char *idAtual, int dir, CatItem *saida, int aplicar) {
   canalParaItem(&canais[idx], saida);
   // A origem so muda quando o zap VAI tocar; o banner do zapping so espia.
   if (aplicar) { snprintf(pedidoBase, sizeof pedidoBase, "%s", canais[idx].base);
-    snprintf(pedidoTipo, sizeof pedidoTipo, "%s", canais[idx].tipo); }
+    snprintf(pedidoTipo, sizeof pedidoTipo, "%s", canais[idx].tipo);
+    recRegistrar(&canais[idx]); }
   return 1;
 }
 int guia_zap(const char *idAtual, int dir, CatItem *saida) {
@@ -3760,6 +3928,7 @@ int guia_numero_canal(int numero, CatItem *saida, char *fonte, size_t nf, int ap
     if (aplicar) {
     snprintf(pedidoBase, sizeof pedidoBase, "%s", canais[idx].base);
     snprintf(pedidoTipo, sizeof pedidoTipo, "%s", canais[idx].tipo);
+    recRegistrar(&canais[idx]);
   }
   }
   return 1;
@@ -4308,14 +4477,14 @@ static int sugN, sug[G_SUG];
 static void mapaDefinir(GCanal *c, const char *gf, const char *gid);
 static float fontesRol;
 static int barraVisivel(void) { return nLtvF > 0 && !overlay; }
-static int fontesN(void) { return 2 + nLtvF; }
-static int filtroDoChip(int i) { return i == 0 ? G_FILTRO_FAV : i == 1 ? G_FILTRO_TODAS : i - 2; }
-static int chipDoFiltro(void) { return filtro == G_FILTRO_FAV ? 0 : filtro == G_FILTRO_TODAS ? 1 : filtro + 2; }
+static int fontesN(void) { return G_FONTES_FIXOS + nLtvF; }
+static int filtroDoChip(int i) { return i == 0 ? G_FILTRO_FAV : i == 1 ? G_FILTRO_REC : i == 2 ? G_FILTRO_TODAS : i - G_FONTES_FIXOS; }
+static int chipDoFiltro(void) { return filtro == G_FILTRO_FAV ? 0 : filtro == G_FILTRO_REC ? 1 : filtro == G_FILTRO_TODAS ? 2 : filtro + G_FONTES_FIXOS; }
 static void fontesEntrar(void) { focoFontes = 1; focoTopo = 0; fontesCol = chipDoFiltro(); fopAberto = 0; }
 static void fontesEscolher(int i) {
   filtroDefinir(filtroDoChip(i));
   focoLin = 0; focoCol = 0; focoValido();
-  printf("[ltv] filtro: %s\n", i == 0 ? "favoritos" : i == 1 ? "todas" : ltvF[i - 2].chave);
+  printf("[ltv] filtro: %s\n", i == 0 ? "favoritos" : i == 1 ? "recentes" : i == 2 ? "todas" : ltvF[i - G_FONTES_FIXOS].chave);
   fflush(stdout);
 }
 enum { FOP_AZ, FOP_GRUPOS, FOP_FUSO, FOP_RECARREGAR, FOP_LIMPAR, FOP_N };
@@ -4341,7 +4510,7 @@ static void fopCanalOk(void) {
 }
 static int limparConfirm, limparFoco;   // confirmacao do "Limpar lista"
 static void fopMudar(int dir) {
-  int f = fontesCol - 2;
+  int f = fontesCol - G_FONTES_FIXOS;
   LtvPref *p;
   if (fopModo != FOP_FONTE) { if (dir == 0) fopCanalOk(); return; }
   if (f < 0 || f >= nLtvF || !(p = ltv_pref(ltvF[f].chave, 1))) return;
@@ -5330,7 +5499,7 @@ void guia_atualizar(float dt, Uint32 agora) {
   // OK segurado num chip de fonte: as opcoes da fonte (Todas/Favoritos nao tem).
   if (fontesOkDesde && !fontesOkLongo && agora - fontesOkDesde >= NV_HOLD_MS) {
     fontesOkLongo = 1;
-    if (focoFontes && fontesCol >= 2) { fopAberto = 1; fopModo = FOP_FONTE; fopFoco = 0; }
+    if (focoFontes && fontesCol >= G_FONTES_FIXOS) { fopAberto = 1; fopModo = FOP_FONTE; fopFoco = 0; }
   }
   if (!okLongo && segurar_venceu(agora, okDesde, "guia")) {
     GCanal *c = linhaItem(focoLin, focoCol);
@@ -6178,15 +6347,16 @@ static void haQuanto(long long quando, char *d, size_t n) {
 
 static void desenharFontes(float a) {
   float x0 = G_INFO_X, xm = G_INFO_X + G_INFO_W, y = gRetrato() ? G_HERO_Y + G_INFO_H - 112.0f : G_PREVIEW_H - 82.0f, h = 40.0f, x, alvo, xf = 0, wf = 0;
-  float xs[2 + G_MAX_LTV], ws[2 + G_MAX_LTV];
-  char rot[2 + G_MAX_LTV][96];
+  float xs[G_FONTES_FIXOS + G_MAX_LTV], ws[G_FONTES_FIXOS + G_MAX_LTV];
+  char rot[G_FONTES_FIXOS + G_MAX_LTV][96];
   int i, n = fontesN(), sel = chipDoFiltro(), tf = ajustes_tinta_foco();
   if (!barraVisivel()) return;
   for (i = 0; i < n; i++) {
     if (i == 0) snprintf(rot[i], sizeof rot[i], "\xe2\x98\x85 %s", i18n("Favoritos"));
-    else if (i == 1) snprintf(rot[i], sizeof rot[i], "%s", i18n("Todas"));
-    else snprintf(rot[i], sizeof rot[i], "%s  %d", ltvF[i - 2].nome, ltvF[i - 2].nCanais);
-    ws[i] = (float)txt_linha(TXT_PG_ROTULO, rot[i], 255, 255, 255, 255).w + 2.0f * G_CHIP_PAD + (i >= 2 ? 18.0f : 0.0f);
+    else if (i == 1) snprintf(rot[i], sizeof rot[i], "%s", i18n("Recém assistidos"));
+    else if (i == 2) snprintf(rot[i], sizeof rot[i], "%s", i18n("Todas"));
+    else snprintf(rot[i], sizeof rot[i], "%s  %d", ltvF[i - G_FONTES_FIXOS].nome, ltvF[i - G_FONTES_FIXOS].nCanais);
+    ws[i] = (float)txt_linha(TXT_PG_ROTULO, rot[i], 255, 255, 255, 255).w + 2.0f * G_CHIP_PAD + (i >= G_FONTES_FIXOS ? 18.0f : 0.0f);
   }
   for (i = 0, x = 0.0f; i < n; i++) { xs[i] = x; x += ws[i] + 10.0f; }
   // A barra rola para o chip em foco (ou o escolhido) ficar a vista.
@@ -6206,9 +6376,9 @@ static void desenharFontes(float a) {
     else plrui_botao_repouso(r, a);
     ct = foc ? tf : i == sel ? 245 : 168;
     tx = r.x + G_CHIP_PAD;
-    if (i >= 2) {
+    if (i >= G_FONTES_FIXOS) {
       // Ponto de saude: verde, ambar, vermelho.
-      int sd = ltvF[i - 2].saude;
+      int sd = ltvF[i - G_FONTES_FIXOS].saude;
       GfxRect d = { tx, r.y + (h - 10.0f) * 0.5f, 10.0f, 10.0f };
       if (sd == LTV_SAUDE_FORA) gfx_cor(d, 0.5f, 0.92f, 0.33f, 0.31f, a);
       else if (sd == LTV_SAUDE_DEGRADADA) gfx_cor(d, 0.5f, 0.98f, 0.73f, 0.26f, a);
@@ -6220,8 +6390,8 @@ static void desenharFontes(float a) {
   }
   gfx_sem_recorte();
   // A LINHA DA FONTE em foco: o que ela tem, de quando e o aviso de corte.
-  if (focoFontes && fontesCol >= 2 && !fopAberto) {
-    const GFonteLtv *F = &ltvF[fontesCol - 2];
+  if (focoFontes && fontesCol >= G_FONTES_FIXOS && !fopAberto) {
+    const GFonteLtv *F = &ltvF[fontesCol - G_FONTES_FIXOS];
     char linha[320], quando[64], grade[64] = "";
     haQuanto(F->atualizada, quando, sizeof quando);
     if (F->epgResolvidos && F->nCanais)
@@ -6273,8 +6443,8 @@ static void desenharFontes(float a) {
     }
   }
   // AS OPCOES DA FONTE (segurar OK): um cartao sob o chip.
-  if (fopAberto && fopModo == FOP_FONTE && fontesCol >= 2) {
-    const GFonteLtv *F = &ltvF[fontesCol - 2];
+  if (fopAberto && fopModo == FOP_FONTE && fontesCol >= G_FONTES_FIXOS) {
+    const GFonteLtv *F = &ltvF[fontesCol - G_FONTES_FIXOS];
     LtvPref *p = ltv_pref(F->chave, 0);
     char it[FOP_N][120];
     GfxRect c = { xf > 0 ? xf : x0, y + h + 10.0f, 560.0f, 52.0f + FOP_N * 58.0f };
@@ -8158,6 +8328,10 @@ void guia_desenhar(Uint32 agora) {
       TxtLinha t = txt_linha_corta(TXT_BODY, i18n("Nenhum favorito ainda. Segure OK num canal para marcar."),
                                    200, 202, 210, 255, G_INFO_W);
       txt_desenhar_alpha(t, G_INFO_X, G_HERO_Y + G_FONTES_H + 80.0f, a);
+    } else if (filtro == G_FILTRO_REC && !nRecOrd) {
+      TxtLinha t = txt_linha_corta(TXT_BODY, i18n("Nenhum canal assistido recentemente. Os 10 últimos canais assistidos aparecem aqui."),
+                                   200, 202, 210, 255, G_INFO_W);
+      txt_desenhar_alpha(t, G_INFO_X, G_HERO_Y + G_FONTES_H + 80.0f, a);
     }
   }
   desenharOpcoes(a);
@@ -8186,6 +8360,7 @@ void guia_desenhar(Uint32 agora) {
 // mostra NA HORA ao abrir (cacheLer); ler aqui nao dispara carga nem EPG.
 void guia_preparar_busca(void) {
   if (!favLido) favLer();   // como guia_carregar: empacotar monta os favoritos
+  if (!recLido) recLer();
   if (!cacheLido) { cacheLido = 1; if (estado == G_PARADO && nCanais == 0) cacheLer(); }
 }
 
@@ -8219,8 +8394,8 @@ void guia_abrir_sessao(void) {
   // pedido e o desenho descarta o resultado pela geracao da abertura.
   cargaCancelada = 1;
   estado = G_PARADO; recarregarPend = 0; recargaDoPainel = 0;
-  nCanais = nCats = nFontes = nSabe = nFav = nFavOrd = 0;
-  fontesOk = cacheLido = favLido = modoLido = previewLido = 0;
+  nCanais = nCats = nFontes = nSabe = nFav = nFavOrd = nRec = nRecOrd = 0;
+  fontesOk = cacheLido = favLido = recLido = modoLido = previewLido = 0;
   modoLista = previewLigado = 0; assinaturaPublicada = 0;
   falhas = xtFalha = xtHttp = 0;
   memset(&corte, 0, sizeof corte);

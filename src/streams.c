@@ -5607,15 +5607,39 @@ float stream_selos_medidos(const char *texto, float x, float y, float maxW, floa
   return selosDesenhar(ids, n, x, y, maxW, h, ajustes_selos_coloridos() ? a * 0.9f : a, tom, 0, medir);
 }
 
-static float caixaAlta(const char *s, int r, int g, int b, float x, float y, float a) {
-  char up[160];
+static void caixaAltaFmt(const char *s, char *up, size_t n) {
   size_t k;
-  snprintf(up, sizeof up, "%s", i18n(s));
+  snprintf(up, n, "%s", i18n(s));
   for (k = 0; up[k]; k++)
     if (up[k] >= 'a' && up[k] <= 'z') up[k] = (char)(up[k] - 32);
     else if ((unsigned char)up[k] == 0xC3 && up[k+1] && (unsigned char)up[k+1] >= 0xA0 && (unsigned char)up[k+1] <= 0xBE)
       { up[k+1] = (char)((unsigned char)up[k+1] - 0x20); k++; }   /* à..þ -> À..Þ */
+}
+
+static float caixaAlta(const char *s, int r, int g, int b, float x, float y, float a) {
+  char up[160];
+  caixaAltaFmt(s, up, sizeof up);
   return txt_tracking(TXT_MINI, up, r, g, b, x, y, a, 1.8f);
+}
+
+static float caixaAltaMedir(const char *s) {
+  char up[160];
+  caixaAltaFmt(s, up, sizeof up);
+  return txt_tracking(TXT_MINI, up, 255, 255, 255, -1.0f, 0.0f, 0.0f, 1.8f);
+}
+
+static float caixaAltaCorta(const char *s, int r, int g, int b, float x, float y, float a, float maxW) {
+  char up[160];
+  float w;
+  if (maxW <= 12.0f) return 0.0f;
+  caixaAltaFmt(s, up, sizeof up);
+  w = txt_tracking(TXT_MINI, up, r, g, b, -1.0f, y, a, 1.8f);
+  if (w <= maxW) return txt_tracking(TXT_MINI, up, r, g, b, x, y, a, 1.8f);
+  {
+    TxtLinha l = txt_linha_corta(TXT_MINI, up, r, g, b, 255, maxW);
+    txt_desenhar_alpha(l, x, y, a);
+    return (float)l.w;
+  }
 }
 
 
@@ -6478,46 +6502,55 @@ static void corpoFolha(float x, float w, float anim, Uint32 agora, int ilha) {
       float mx=tx;
       int tf=ajustes_tinta_foco();
       if(i==atual){
-        float w=caixaAlta("Reproduzindo agora",ai,(int)(ag*255),(int)(ab*255),tx,cy,anim);
-        desenharAudioBars(tx+w+12,cy+1,14,anim,agora);
-        mx=tx+w+12+FOLHA_AUDIO_N*(FOLHA_AUDIO_BAR*.5f+FOLHA_AUDIO_GAP*.6f)+18;
+        float eqW=12.0f+FOLHA_AUDIO_N*(FOLHA_AUDIO_BAR*.5f+FOLHA_AUDIO_GAP*.6f);
+        float w=caixaAltaCorta("Reproduzindo agora",ai,(int)(ag*255),(int)(ab*255),tx,cy,anim,tr-tx-eqW);
+        if(tx+w+eqW<=tr){
+          desenharAudioBars(tx+w+12,cy+1,14,anim,agora);
+          mx=tx+w+eqW+18;
+        } else {
+          mx=tr;
+        }
       } else if(i==preferida){
         const char *rot = i == automatica ? "Sua escolha anterior · automática" : "Sua escolha anterior";
         gfx_cor((GfxRect){tx,cy+5,7,7},.5f,ar,ag,ab,anim);
-        mx=tx+16+caixaAlta(rot,ai,(int)(ag*255),(int)(ab*255),tx+16,cy,anim)+18;
+        mx=tx+16+caixaAltaCorta(rot,ai,(int)(ag*255),(int)(ab*255),tx+16,cy,anim,tr-(tx+16))+18;
       }
       // "MELHOR PARA ESTA TV" E MARCA, nao botao (Glass UI do player, 03/10):
       // o ponto e o texto espacado no acento, como as outras marcas — a
       // pilula cheia de acento era a forma mais pesada da lista.
       if(i==melhor && nOrdem>1){
+        const char *mrot = fitPesada(i) ? "Escolha automática" : "Melhor para esta TV";
         (void)tf;
-        gfx_cor((GfxRect){mx,cy+5,7,7},.5f,ar,ag,ab,anim);
-        // StreamFit (F03): the automatic pick is NOT changed by the measurement.
-        // When its host was measured too slow for it, the mark keeps naming the
-        // real choice but stops calling it the best for this TV.
-        mx+=16+caixaAlta(fitPesada(i) ? "Escolha automática" : "Melhor para esta TV",
-                         ai,(int)(ag*255),(int)(ab*255),mx+16,cy,anim)+18;
+        if(tr-mx>=48.0f){
+          gfx_cor((GfxRect){mx,cy+5,7,7},.5f,ar,ag,ab,anim);
+          // StreamFit (F03): the automatic pick is NOT changed by the measurement.
+          // When its host was measured too slow for it, the mark keeps naming the
+          // real choice but stops calling it the best for this TV.
+          mx+=16+caixaAltaCorta(mrot,ai,(int)(ag*255),(int)(ab*255),mx+16,cy,anim,tr-(mx+16))+18;
+        }
         // #284: no modo "do addon" a fileira de selos nao existe e a linha
-        // nao dizia a resolucao; ela vai junto da marca ("4K · HDR10").
+        // nao dizia a resolucao; ela vai junto da marca ("4K · HDR10") quando cabe.
         if(ajustes_fonte_texto_addon()){
           char rs[16], fx[16], rq[40]; int hd;
           rotuloQualidade(s,rs,sizeof rs,fx,sizeof fx,&hd);
           snprintf(rq,sizeof rq,"%s · %s",rs,fx);
-          mx+=caixaAlta(rq,ai,(int)(ag*255),(int)(ab*255),mx,cy,anim)+18;
+          if(mx+caixaAltaMedir(rq)<=tr)
+            mx+=caixaAlta(rq,ai,(int)(ag*255),(int)(ab*255),mx,cy,anim)+18;
         }
       }
       // StreamFit (F03): "above the connection" is a condition of this source on
       // this network, not a defect: champagne-grey like the HDR label, after any
       // other mark. It is why the row sits at the end of its group.
-      if(!canalFolha && stream_vod_falhou_ha(i) >= 0) {
+      if(!canalFolha && stream_vod_falhou_ha(i) >= 0 && tr-mx>=48.0f) {
         char dica[80];
         snprintf(dica, sizeof dica, i18n("falhou há %d min"), (int)(stream_vod_falhou_ha(i) / 60));
-        mx += caixaAlta(dica,135,130,125,mx,cy,anim)+18;
+        mx += caixaAltaCorta(dica,135,130,125,mx,cy,anim,tr-mx)+18;
       }
-      if(s->foraCache && !cacheConfirmado(s)) mx += caixaAlta("Fora do cache",185,179,171,mx,cy,anim)+18;
-      if(fitPesada(i)){
+      if(s->foraCache && !cacheConfirmado(s) && tr-mx>=48.0f)
+        mx += caixaAltaCorta("Fora do cache",185,179,171,mx,cy,anim,tr-mx)+18;
+      if(fitPesada(i) && tr-mx>=64.0f){
         gfx_cor((GfxRect){mx,cy+5,7,7},.5f,.80f,.70f,.52f,anim);
-        caixaAlta("Acima da conexão",204,178,132,mx+16,cy,anim);
+        caixaAltaCorta("Acima da conexão",204,178,132,mx+16,cy,anim,tr-(mx+16));
       }
       cy+=FOLHA_MARCA_H;
     }
