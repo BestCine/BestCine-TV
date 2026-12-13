@@ -252,19 +252,21 @@ static GCanal *bcListaCanal(int idx) {
 }
 
 static int bcJogosSportChips(int *outEsportes, int *outCounts) {
-  int counts[BC_ESPORTE_N];
+  int counts[BC_ESPORTE_MAX];
+  int espN = bcEsportePubN();
   int w = 0;
   if (!bcJogosPubPronto && bcJogosPubN == 0) return 0;
   bcJogosAtualizarDisponiveis();
-  for (int e = 0; e < BC_ESPORTE_N; e++) counts[e] = 0;
+  if (espN > BC_ESPORTE_MAX) espN = BC_ESPORTE_MAX;
+  for (int e = 0; e < espN; e++) counts[e] = 0;
   for (int i = 0; i < bcJogosDispN; i++) {
     int e = bcJogosPub[bcJogosDispIdx[i]].esporte;
-    if (e >= 0 && e < BC_ESPORTE_N) counts[e]++;
+    if (e >= 0 && e < espN) counts[e]++;
   }
   if (outEsportes) outEsportes[w] = -1;
   if (outCounts) outCounts[w] = bcJogosDispN;
   w++;
-  for (int e = 0; e < BC_ESPORTE_N; e++) {
+  for (int e = 0; e < espN; e++) {
     if (outEsportes) outEsportes[w] = e;
     if (outCounts) outCounts[w] = counts[e];
     w++;
@@ -303,6 +305,7 @@ static void bcAjustarFoco(void) {
   if (bcCatSel < 0) bcCatSel = 0;
   if (bcCatSel == BC_CAT_JOGOS) {
     int chipsN = bcJogosSportChips(NULL, NULL);
+    if (bcSportFiltro >= bcEsportePubN()) bcSportFiltro = -1;
     if (chipsN <= 0) {
       bcSportChipFoco = 0;
       if (bcZona == 3) bcZona = 1;
@@ -381,7 +384,7 @@ static void bcJogoAbrirChip(int visIdx, int chipIdx) {
 
 static void bcPonteiroSportFocar(int i, int b) {
   (void)b;
-  int esp[BC_ESPORTE_N + 1];
+  int esp[BC_ESPORTE_MAX + 1];
   int cn = bcJogosSportChips(esp, NULL);
   if (i >= 0 && i < cn) {
     bcZona = 3;
@@ -390,7 +393,7 @@ static void bcPonteiroSportFocar(int i, int b) {
 }
 static void bcPonteiroSportAtivar(int i, int b) {
   (void)b;
-  int esp[BC_ESPORTE_N + 1];
+  int esp[BC_ESPORTE_MAX + 1];
   int cn = bcJogosSportChips(esp, NULL);
   if (i >= 0 && i < cn) {
     bcZona = 3;
@@ -758,7 +761,7 @@ static int bcGradeEvento(const SDL_Event *e) {
 }
 
 static void bcDesenharJogos(float a) {
-  int sportEsp[BC_ESPORTE_N + 1], sportCnt[BC_ESPORTE_N + 1];
+  int sportEsp[BC_ESPORTE_MAX + 1], sportCnt[BC_ESPORTE_MAX + 1];
   int chipsN = bcJogosSportChips(sportEsp, sportCnt);
   float listTop = BC_GRID_TOP + (chipsN > 0 ? 54.0f : 0.0f);
   int vn = bcJogosVisiveisN();
@@ -862,7 +865,7 @@ static void bcDesenharJogos(float a) {
       }
       {
         char ligaTit[112];
-        if (m->esporte != BC_ESPORTE_FUTEBOL) {
+        if (!bcJogoEsporteEh(m, "futebol")) {
           snprintf(ligaTit, sizeof ligaTit, "%s \xc2\xb7 %s", bcEsporteNome(m->esporte), m->liga);
         } else {
           snprintf(ligaTit, sizeof ligaTit, "%s", m->liga);
@@ -985,9 +988,11 @@ static void bcDesenharJogos(float a) {
   {
     float fy = listTop + bcJogosYDe(vn) - bcRolJogos + 4.0f;
     if (fy >= listTop && fy < BC_GRID_BOT - 24.0f) {
-      const char *fonteTxt = (bcJogosPubFonte == BC_JOGOS_FONTE_HIBRIDO)
-        ? "Jogos e canais: FutebolnaTV e ESPN."
-        : (bcJogosPubFonte == BC_JOGOS_FONTE_ESPN) ? "Placares e eventos: ESPN." : "Jogos e canais: FutebolnaTV.";
+      const char *fonteTxt = (bcJogosPubFonte == BC_JOGOS_FONTE_SERVIDOR)
+        ? "Jogos e canais: BestCine (FutebolnaTV, ESPN e grade ao vivo)."
+        : (bcJogosPubFonte == BC_JOGOS_FONTE_HIBRIDO)
+          ? "Jogos e canais: FutebolnaTV e ESPN."
+          : (bcJogosPubFonte == BC_JOGOS_FONTE_ESPN) ? "Placares e eventos: ESPN." : "Jogos e canais: FutebolnaTV.";
       TxtLinha ft = txt_linha(TXT_MINI, fonteTxt, 148, 163, 184, 255);
       txt_desenhar_alpha(ft, BC_MAIN_X + 6.0f, fy, a);
     }

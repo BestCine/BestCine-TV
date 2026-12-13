@@ -98,7 +98,7 @@ static const Item TELA[] = {
   SEC("Fontes e addons", "Catálogo BestCine, filtros e debrid", "aj_puzzle"),
     ROT("Addons"),
       OPC(AJ_ADDONS), OPC(AJ_ADDONS_PRINCIPAL), OPC(AJ_BUSCA_CINEMETA),
-      OPC(AJ_BUSCA_NUVIO), OPC(AJ_BUSCA_ORIGEM),   // #311
+      OPC(AJ_BUSCA_ORIGEM),   // #311
     ROT("Falha na reprodução"),
       OPC(AJ_FILTROS_FONTES),
       OPC(AJ_FALHA_PROVEDORES), OPC(AJ_FALHA_PROVEDOR_ORDEM),

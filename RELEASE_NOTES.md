@@ -1,18 +1,20 @@
-## 📺 BestCine TV v1.1.25 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.26 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.25)
-- **Aba TV — `Recém assistidos` (10 últimos canais):**
-  - Nova categoria fixa logo abaixo de **★ Favoritos** na barra lateral do guia (com ícone de relógio e contador) e filtro equivalente na barra superior do modo clássico/retrato.
-  - Registra automaticamente os **10 últimos canais assistidos** em ordem do mais recente primeiro (pelo guia, *Jogos de hoje*, busca, zap `CH+/CH-` ou número digitado), salvo localmente por perfil.
-- **Reprodução automática de trailers nos cards da Home:**
-  - Corrigida a falha intermitente em que alguns títulos não iniciavam o trailer automático ao parar sobre o card: ampliação do limite de buscas simultâneas com fila pendente, remoção do cache negativo de 12h quando o título ainda não possui ano carregado e espera estendida limitada enquanto a busca do trailer ainda está em andamento.
-- **Alinhamento da faixa de destaque no modal de Fontes:**
-  - Corrigido o transbordamento visual da faixa amarela (`REPRODUZINDO AGORA • MELHOR PARA ESTA TV 720P · SDR`) para além da borda direita do cartão, garantindo truncamento limpo dentro dos limites do cartão em qualquer idioma ou resolução.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.26)
+- **Temporadas de séries e animes alinhadas ao BestCine (Cinemeta):**
+  - Removida a fonte antiga de catálogo que agrupava múltiplas temporadas de animes em uma única Temporada 1 (como *Tokyo Revengers*, *Solo Leveling*, *Jujutsu Kaisen*, *One Piece* e *Attack on Titan*), alinhando a divisão de temporadas e episódios ao padrão do **BestCine** de PC e Celular.
+  - Adicionado mapeamento absoluto de episódios para preservar títulos e sinopses em português, avaliações e *Skip Intro* também nas temporadas seguintes.
+  - Chave de cache atualizada automaticamente para renovar metadados antigos e opção obsoleta de busca removida dos Ajustes.
+- **Sincronização de `Recém assistidos` na aba TV entre dispositivos:**
+  - Os **10 últimos canais de TV assistidos** agora sincronizam automaticamente pela sua conta entre Smart TVs, PC e Celular, mantendo o último canal aberto no topo sem um aparelho sobrescrever o histórico do outro (com proteção contra troca rápida de canais).
+- **Guia *Jogos de hoje* aprimorado e com categorias dinâmicas:**
+  - Nova categoria **Vôlei** e cobertura ampliada de partidas e eventos esportivos ao vivo, com carregamento dinâmico das pílulas de esportes e fallback automático.
+  - Reconhecimento de grade/EPG ampliado para canais de esportes e streaming (`Disney+`, `Paramount+`, `Prime Video`, `Max` e `Apple TV+`).
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões de **Trakt**, **Simkl** e **Conta Nuvio** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 

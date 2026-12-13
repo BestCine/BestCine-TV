@@ -959,20 +959,18 @@ static int  fiosVivos;
 
 void desc_alvos_busca_zerar(void) {
   pthread_mutex_lock(&buscaTrava);
-  // O catalogo do Nuvio entra SEMPRE e primeiro (o Cinemeta so responde por
-  // ele, quando ele falha): e a fonte que nao depende de addon nenhum, entao a
-  // busca continua funcionando numa instalacao limpa.
+  // Cinemeta entra como alvo padrao (independente de addons, alinhado ao BestCine normal).
   nAlvos = 0;
   { int t; const char *tt[2] = { "movie", "series" };
     const char *rot[2] = { "Filmes", "Séries" };
     for (t = 0; t < 2; t++) {
       AlvoBusca *a = &alvos[nAlvos++];
-      snprintf(a->base,  sizeof a->base,  "%s", METAPROV_NUVIO_HOST);
+      snprintf(a->base,  sizeof a->base,  "%s", METAPROV_CINEMETA_URL);
       snprintf(a->tipo,  sizeof a->tipo,  "%s", tt[t]);
-      snprintf(a->id,    sizeof a->id,    "%s", "popular");
+      snprintf(a->id,    sizeof a->id,    "%s", "top");
       snprintf(a->titulo,sizeof a->titulo,"%s", rot[t]);
-      snprintf(a->addon, sizeof a->addon, "%s", "Nuvio");
-      a->nuvio = 1;
+      snprintf(a->addon, sizeof a->addon, "%s", "Cinemeta");
+      a->nuvio = 0;
     } }
   memset(resAlvo, 0, sizeof resAlvo);
   // ESQUECE O TERMO JA PEDIDO. Sem isto, depois que a lista de addons muda (um
@@ -8178,6 +8176,60 @@ int desc_tmdb_notas_temporada_ex(const char *json, CatEp *eps, int n,
   return feitos;
 }
 
+// Quando o Cinemeta divide a serie em varias temporadas (ex: Tokyo Revengers T1-T4,
+// Solo Leveling T1-T3), mas o TMDB achatou tudo em /season/1 (e /season/2+ da 404),
+// reaproveita o JSON de /season/1 casando pela ordem absoluta dos episodios regulares
+// (temporada > 0) para preencher titulo/sinopse em PT-BR, nota e tmdbT/tmdbE.
+static int desc_tmdb_notas_absoluto(const char *jsonS1, CatEp *eps, int n, int textos) {
+  const char *p;
+  int feitos = 0, i, absPos;
+  if (!jsonS1 || !eps || n < 1) return 0;
+  p = js_array(jsonS1, NULL, "episodes");
+  while (p) {
+    const char *f = js_fim(p);
+    int num = (int)js_num(p, f, "episode_number", -1);
+    if (num > 0) {
+      absPos = 0;
+      for (i = 0; i < n; i++) {
+        if (eps[i].temporada <= 0) continue;
+        absPos++;
+        if (absPos == num) {
+          if (eps[i].temporada > 1 && eps[i].tmdbE == 0) {
+            double v = js_num(p, f, "vote_average", 0.0);
+            char sin[sizeof eps[i].sinopse], nome[sizeof eps[i].nome];
+            int mudou = 0, soVazio = (textos & DESC_EPT_SO_VAZIO) != 0;
+            int runtime = (int)js_num(p, f, "runtime", 0);
+            eps[i].tmdbT = 1;
+            eps[i].tmdbE = num;
+            if (!eps[i].duracao[0] && runtime > 0 && runtime < 1440) {
+              snprintf(eps[i].duracao, sizeof eps[i].duracao, "%d min", runtime);
+              mudou = 1;
+            }
+            if (v > 0.0) { eps[i].nota = (int)(v * 10.0 + 0.5); mudou = 1; }
+            if ((textos & DESC_EPT_SINOPSE) &&
+                js_texto(p, f, "overview", sin, sizeof sin) && sin[0] &&
+                strcmp(sin, eps[i].sinopse) && (!soVazio || !eps[i].sinopse[0])) {
+              snprintf(eps[i].sinopse, sizeof eps[i].sinopse, "%s", sin);
+              mudou = 1;
+            }
+            if ((textos & DESC_EPT_NOME) &&
+                js_texto(p, f, "name", nome, sizeof nome) && nome[0] &&
+                !desc_nome_episodio_generico(nome, num) &&
+                strcmp(nome, eps[i].nome) && (!soVazio || !eps[i].nome[0])) {
+              snprintf(eps[i].nome, sizeof eps[i].nome, "%s", nome);
+              mudou = 1;
+            }
+            feitos += mudou;
+          }
+          break;
+        }
+      }
+    }
+    p = js_prox(f);
+  }
+  return feitos;
+}
+
 // Em que tipo(s) perguntar o /meta do Cinemeta, na ordem. Filme e serie sao
 // certos: um pedido so. Qualquer outro ("anime" dos catalogos do AIOMetadata,
 // vazio de fonte que nao disse) e incerto: serie primeiro — anime e quase
@@ -8193,7 +8245,6 @@ int desc_meta_tipos(const char *tipo, const char *saida[2]) {
 
 // Chave do cache de /meta: tipo + id, nunca so o id.
 void desc_meta_chave(char *dst, size_t n, const char *tipo, const char *id) {
-  // provedor + idioma + tipo + id: trocar o idioma dos metadados refaz o pedido.
   metaprov_chave(dst, n, tipo, id);
 }
 
@@ -9009,7 +9060,7 @@ static char *cinemetaMeta(const char *tipoItem, const char *tt, int *ehFilme) {
     desc_meta_chave(chave, sizeof chave, tipos[ti], tt);
     corpo = metaCacheObter(chave);
     if (!corpo) {
-      corpo = metaprov_meta(tipos[ti], tt, 10, NULL);   // Nuvio, depois Cinemeta
+      corpo = metaprov_meta(tipos[ti], tt, 12, NULL);
       if (!corpo) { if (ultimo) break; continue; }
       metaCacheGuardar(chave, corpo);
     }
@@ -9459,7 +9510,7 @@ static void *buscarEps(void *u) {
     corpo = metaCacheObter(chave);
     marco(corpo ? "episodios: meta do cache" : "episodios: baixando meta");
     if (!corpo) {
-      corpo = metaprov_meta(tipos[ti], serie, 25, NULL);   // Nuvio, depois Cinemeta
+      corpo = metaprov_meta(tipos[ti], serie, 25, NULL);
       if (!corpo) { if (ultimo) break; continue; }
       metaCacheGuardar(chave, corpo);
     }
@@ -9702,21 +9753,32 @@ static void *buscarEps(void *u) {
               const CatEp *e0 = cat_episodio(alvoItem, i2);
               if (e0) tmp[i2] = *e0; else memset(&tmp[i2], 0, sizeof tmp[i2]);
             }
-            for (i2 = 0; i2 < neps; i2++) {
-              int s = tmp[i2].temporada, j2, jaFoi = 0;
-              for (j2 = 0; j2 < i2; j2++)
-                if (tmp[j2].temporada == s) { jaFoi = 1; break; }
-              if (jaFoi) continue;
-              { char u3[400];
-                char *c4;
-                snprintf(u3, sizeof u3,
-                         "%s/tv/%ld/season/%d?api_key=%s&language=%s",
-                         TMDB, tmdbId, s, chave2, desc_tmdb_idioma());
-                c4 = rede_baixar(u3, 15);
-                if (c4) {
-                  preenchidas += desc_tmdb_notas_temporada_ex(c4, tmp, neps, s, textosEp);
-                  free(c4);
-                } }
+            {
+              char *c4S1 = NULL;
+              int teveTempSemTmdb = 0;
+              for (i2 = 0; i2 < neps; i2++) {
+                int s = tmp[i2].temporada, j2, jaFoi = 0;
+                for (j2 = 0; j2 < i2; j2++)
+                  if (tmp[j2].temporada == s) { jaFoi = 1; break; }
+                if (jaFoi) continue;
+                { char u3[400];
+                  char *c4;
+                  snprintf(u3, sizeof u3,
+                           "%s/tv/%ld/season/%d?api_key=%s&language=%s",
+                           TMDB, tmdbId, s, chave2, desc_tmdb_idioma());
+                  c4 = rede_baixar(u3, 15);
+                  if (c4) {
+                    preenchidas += desc_tmdb_notas_temporada_ex(c4, tmp, neps, s, textosEp);
+                    if (s == 1 && !c4S1) c4S1 = c4;
+                    else free(c4);
+                  } else if (s > 1) {
+                    teveTempSemTmdb = 1;
+                  } }
+              }
+              if (teveTempSemTmdb && c4S1) {
+                preenchidas += desc_tmdb_notas_absoluto(c4S1, tmp, neps, textosEp);
+              }
+              free(c4S1);
             }
             { int marcados = 0;
               for (i2 = 0; i2 < neps; i2++)

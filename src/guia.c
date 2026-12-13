@@ -987,6 +987,8 @@ static int recCasaCanal(const GFav *r, const GCanal *c, int *exato) {
   return 0;
 }
 
+static void recNuvemPushDisparar(const char *modo, const char *chaveUnica);
+
 static void recRegistrar(const GCanal *c) {
   char estavel[128];
   const char *ch;
@@ -1014,6 +1016,9 @@ static void recRegistrar(const GCanal *c) {
   nRecCanais = w + 1;
   recCanaisGravar();
   recReconstruir();
+  if (strncmp(novo.id, "bestcine_tv_", 12) != 0) {
+    recNuvemPushDisparar("prepend", novo.id);
+  }
 }
 
 // --- Sincronizacao de favoritos de TV com a conta BestCine (/api/app/tv-favorites) ---
@@ -1232,6 +1237,268 @@ static void favNuvemDrenar(void) {
     if (canais[i].fav) favOrd[nFavOrd++] = i;
   vistaMontar();
   if (tinhaExtraLocal) favNuvemPushDisparar("merge");
+}
+
+// --- Sincronizacao de recem assistidos de TV com a conta BestCine (/api/app/tv-recents) ---
+#define REC_NUVEM_COOLDOWN_MS 45000u
+static pthread_mutex_t recNuvemTrava = PTHREAD_MUTEX_INITIALIZER;
+static unsigned recNuvemGeracao = 1;
+static unsigned recNuvemPushSeq = 0;
+static int recNuvemPullEmVoo = 0;
+static int recNuvemPronto = 0;
+static int recNuvemHasRemote = 0;
+static Uint32 recNuvemUltSyncMs = 0;
+static char recNuvemTokenSync[96];
+static char recNuvemRem[G_MAX_REC_CANAIS][128];
+static int recNuvemRemN = 0;
+
+typedef struct {
+  unsigned geracao;
+  unsigned pushSeq;
+  char tok[96];
+  char url[420];
+  char *corpo;
+} RecPushArg;
+
+static int recNuvemParseLista(const char *resp, char lista[G_MAX_REC_CANAIS][128], int *hasRemoteOut) {
+  int nL = 0;
+  if (hasRemoteOut) *hasRemoteOut = 0;
+  if (!resp) return -1;
+  if (strstr(resp, "\"ok\":true") == NULL && strstr(resp, "\"ok\": true") == NULL) return -1;
+  if (hasRemoteOut) {
+    *hasRemoteOut = strstr(resp, "\"hasRemote\":true") != NULL || strstr(resp, "\"hasRemote\": true") != NULL;
+  }
+  const char *p = js_array(resp, NULL, "recents");
+  while (p && nL < G_MAX_REC_CANAIS) {
+    if (*p == '"') {
+      if (js_cadeia(p, lista[nL], sizeof lista[nL]) && lista[nL][0]) nL++;
+      const char *fimStr = p + 1;
+      while (*fimStr && *fimStr != '"') {
+        if (*fimStr == '\\' && fimStr[1]) fimStr++;
+        fimStr++;
+      }
+      if (*fimStr == '"') fimStr++;
+      p = js_prox(fimStr);
+    } else {
+      break;
+    }
+  }
+  return nL;
+}
+
+static void *recNuvemPushFio(void *u) {
+  RecPushArg *arg = (RecPushArg *)u;
+  char authCab[128];
+  const char *cab[4];
+  int st = 0, hasRemote = 0, nL = -1;
+  char *resp;
+  char lista[G_MAX_REC_CANAIS][128];
+  if (!arg) return NULL;
+  snprintf(authCab, sizeof authCab, "Authorization: Bearer %s", arg->tok);
+  cab[0] = authCab;
+  cab[1] = "Accept: application/json";
+  cab[2] = "Cache-Control: no-store";
+  cab[3] = NULL;
+  resp = rede_postar_st(arg->url, 15, cab, arg->corpo ? arg->corpo : "{}", &st);
+  if (resp && st >= 200 && st < 300) {
+    nL = recNuvemParseLista(resp, lista, &hasRemote);
+  }
+  free(resp);
+
+  if (nL >= 0) {
+    pthread_mutex_lock(&recNuvemTrava);
+    if (arg->geracao == recNuvemGeracao && arg->pushSeq == recNuvemPushSeq) {
+      recNuvemHasRemote = hasRemote ? 1 : (nL > 0 ? 1 : 0);
+      recNuvemRemN = nL;
+      for (int i = 0; i < nL; i++) snprintf(recNuvemRem[i], sizeof recNuvemRem[i], "%s", lista[i]);
+      recNuvemPronto = 1;
+    }
+    pthread_mutex_unlock(&recNuvemTrava);
+  }
+
+  free(arg->corpo);
+  memset(arg->tok, 0, sizeof arg->tok);
+  free(arg);
+  return NULL;
+}
+
+static void recNuvemPushDisparar(const char *modo, const char *chaveUnica) {
+  char tok[96];
+  const char *base = nuvem_bestcine_url();
+  Jsw w;
+  RecPushArg *arg;
+  pthread_t th;
+  int enviados = 0;
+  if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
+  if (strncmp(tok, "bc_", 3)) return;
+
+  jsw_iniciar(&w);
+  jsw_obj_ini(&w);
+  jsw_cs(&w, "mode", (modo && modo[0]) ? modo : "prepend");
+  jsw_chave(&w, "recents");
+  jsw_arr_ini(&w);
+  if (chaveUnica && chaveUnica[0]) {
+    if (strncmp(chaveUnica, "bestcine_tv_", 12) != 0) {
+      jsw_str(&w, chaveUnica);
+      enviados = 1;
+    }
+  } else {
+    for (int i = 0; i < nRecCanais && enviados < G_MAX_REC_CANAIS; i++) {
+      if (!recCanais[i].id[0]) continue;
+      if (!strncmp(recCanais[i].id, "bestcine_tv_", 12)) continue;
+      jsw_str(&w, recCanais[i].id);
+      enviados++;
+    }
+  }
+  jsw_arr_fim(&w);
+  jsw_obj_fim(&w);
+  if (enviados == 0 && (!modo || strcmp(modo, "replace") != 0)) { jsw_livre(&w); return; }
+  if (!jsw_texto_final(&w)) { jsw_livre(&w); return; }
+
+  arg = (RecPushArg *)calloc(1, sizeof *arg);
+  if (!arg) { jsw_livre(&w); return; }
+  pthread_mutex_lock(&recNuvemTrava);
+  arg->geracao = recNuvemGeracao;
+  arg->pushSeq = ++recNuvemPushSeq;
+  pthread_mutex_unlock(&recNuvemTrava);
+  snprintf(arg->tok, sizeof arg->tok, "%s", tok);
+  snprintf(arg->url, sizeof arg->url, "%s/api/app/tv-recents", base);
+  arg->corpo = strdup(jsw_texto_final(&w));
+  jsw_livre(&w);
+  if (!arg->corpo) { free(arg); return; }
+
+  if (pthread_create(&th, NULL, recNuvemPushFio, arg) == 0) pthread_detach(th);
+  else { free(arg->corpo); free(arg); }
+}
+
+static void *recNuvemPullFio(void *u) {
+  FavPullArg *arg = (FavPullArg *)u;
+  const char *cab[3] = { "Accept: application/json", "Cache-Control: no-store", NULL };
+  int st = 0, hasRemote = 0, nL = -1;
+  char *resp;
+  char lista[G_MAX_REC_CANAIS][128];
+  if (!arg) return NULL;
+  resp = rede_baixar_st(arg->url, 15, cab, &st);
+  if (resp && st >= 200 && st < 300) {
+    nL = recNuvemParseLista(resp, lista, &hasRemote);
+  }
+  free(resp);
+
+  pthread_mutex_lock(&recNuvemTrava);
+  if (arg->geracao == recNuvemGeracao && nL >= 0) {
+    recNuvemHasRemote = hasRemote;
+    recNuvemRemN = nL;
+    for (int i = 0; i < nL; i++) snprintf(recNuvemRem[i], sizeof recNuvemRem[i], "%s", lista[i]);
+    recNuvemPronto = 1;
+  }
+  recNuvemPullEmVoo = 0;
+  pthread_mutex_unlock(&recNuvemTrava);
+  memset(arg->tok, 0, sizeof arg->tok);
+  free(arg);
+  return NULL;
+}
+
+static void recNuvemPullDisparar(void) {
+  char tok[96], esc[200];
+  const char *base = nuvem_bestcine_url();
+  FavPullArg *arg;
+  pthread_t th;
+  Uint32 agora = SDL_GetTicks();
+  if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
+  if (strncmp(tok, "bc_", 3)) return;
+
+  pthread_mutex_lock(&recNuvemTrava);
+  int mesmoToken = !strcmp(recNuvemTokenSync, tok);
+  if (recNuvemPullEmVoo || (mesmoToken && recNuvemUltSyncMs != 0 && (agora - recNuvemUltSyncMs) < REC_NUVEM_COOLDOWN_MS)) {
+    pthread_mutex_unlock(&recNuvemTrava);
+    return;
+  }
+  recNuvemPullEmVoo = 1;
+  unsigned ger = recNuvemGeracao;
+  pthread_mutex_unlock(&recNuvemTrava);
+
+  arg = (FavPullArg *)calloc(1, sizeof *arg);
+  if (!arg) {
+    pthread_mutex_lock(&recNuvemTrava);
+    recNuvemPullEmVoo = 0;
+    pthread_mutex_unlock(&recNuvemTrava);
+    return;
+  }
+  nuvem_url_escapar(tok, esc, sizeof esc);
+  arg->geracao = ger;
+  snprintf(arg->tok, sizeof arg->tok, "%s", tok);
+  snprintf(arg->url, sizeof arg->url, "%s/api/app/tv-recents?token=%s", base, esc);
+  if (pthread_create(&th, NULL, recNuvemPullFio, arg) == 0) pthread_detach(th);
+  else {
+    pthread_mutex_lock(&recNuvemTrava);
+    recNuvemPullEmVoo = 0;
+    pthread_mutex_unlock(&recNuvemTrava);
+    free(arg);
+  }
+}
+
+static void recNuvemDrenar(void) {
+  char rem[G_MAX_REC_CANAIS][128];
+  int nRem = 0, hasRemote = 0, pronto = 0;
+  char tok[96];
+
+  pthread_mutex_lock(&recNuvemTrava);
+  if (recNuvemPronto) {
+    pronto = 1;
+    recNuvemPronto = 0;
+    hasRemote = recNuvemHasRemote;
+    nRem = recNuvemRemN;
+    for (int i = 0; i < nRem; i++) snprintf(rem[i], sizeof rem[i], "%s", recNuvemRem[i]);
+    recNuvemUltSyncMs = SDL_GetTicks();
+  }
+  pthread_mutex_unlock(&recNuvemTrava);
+  if (!pronto) return;
+
+  if (!recCanaisLido) recCanaisLer();
+  int jaSincronizado = sessao_bc_token_copiar(tok, sizeof tok) && !strcmp(recNuvemTokenSync, tok);
+  if (tok[0]) snprintf(recNuvemTokenSync, sizeof recNuvemTokenSync, "%s", tok);
+
+  if (!hasRemote) {
+    if (nRecCanais > 0) recNuvemPushDisparar("merge", NULL);
+    return;
+  }
+
+  if (nRem == 0 && !jaSincronizado && nRecCanais > 0) {
+    recNuvemPushDisparar("merge", NULL);
+    return;
+  }
+
+  int tinhaExtraLocal = 0;
+  if (!jaSincronizado) {
+    for (int i = 0; i < nRecCanais && nRem < G_MAX_REC_CANAIS; i++) {
+      if (!recCanais[i].id[0] || !strncmp(recCanais[i].id, "bestcine_tv_", 12)) continue;
+      int achou = 0;
+      for (int j = 0; j < nRem; j++) if (!strcmp(recCanais[i].id, rem[j])) { achou = 1; break; }
+      if (!achou) {
+        snprintf(rem[nRem++], sizeof rem[0], "%s", recCanais[i].id);
+        tinhaExtraLocal = 1;
+      }
+    }
+  }
+
+  int mudou = (nRem != nRecCanais);
+  if (!mudou) {
+    for (int i = 0; i < nRem; i++) {
+      if (strcmp(recCanais[i].id, rem[i]) != 0) { mudou = 1; break; }
+    }
+  }
+  if (mudou) {
+    nRecCanais = 0;
+    for (int i = 0; i < nRem && nRecCanais < G_MAX_REC_CANAIS; i++) {
+      recCanais[nRecCanais].chave[0] = 0;
+      snprintf(recCanais[nRecCanais].id, sizeof recCanais[nRecCanais].id, "%s", rem[i]);
+      nRecCanais++;
+    }
+    recCanaisGravar();
+    recReconstruir();
+    vistaMontar();
+  }
+  if (tinhaExtraLocal) recNuvemPushDisparar("merge", NULL);
 }
 
 static void favAlternar(GCanal *c) {
@@ -3546,6 +3813,7 @@ void guia_abrir(void) {
   dicaTalvez();
   bcGradeAbrir();
   favNuvemPullDisparar();
+  recNuvemPullDisparar();
 }
 
 // O CANAL NO AR VEM PARA O GUIA. O app ja mandou o player encolher para o
@@ -5373,6 +5641,7 @@ void guia_atualizar(float dt, Uint32 agora) {
   if(fonteAtual!=escolha) { fonteAtual=escolha; vistaMontar(); focoValido(); }
   drenarCarga();
   favNuvemDrenar();
+  recNuvemDrenar();
   // Configuracao mudou fora do guia (inclusive pull da conta): remove agora.
   for (int i = nLtvF - 1; i >= 0; i--)
     if (!chaveConfigurada(ltvF[i].chave)) guia_fonte_esquecer(ltvF[i].chave);
@@ -8444,6 +8713,13 @@ void guia_abrir_sessao(void) {
   favNuvemRemN = 0;
   favNuvemTokenSync[0] = 0;
   pthread_mutex_unlock(&favNuvemTrava);
+  pthread_mutex_lock(&recNuvemTrava);
+  recNuvemGeracao++;
+  recNuvemPronto = 0;
+  recNuvemRemN = 0;
+  recNuvemUltSyncMs = 0;
+  recNuvemTokenSync[0] = 0;
+  pthread_mutex_unlock(&recNuvemTrava);
 }
 
 // Refresh retains the published source caches until replacements arrive.

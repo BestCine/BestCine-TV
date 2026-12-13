@@ -9,30 +9,8 @@
 #include <time.h>
 #include <pthread.h>
 
-// Apos uma falha de REDE (sem resposta ou 5xx) o Nuvio descansa um minuto: sem
-// isto cada ficha esperaria 5 s antes de ir ao Cinemeta, e o Continuar
-// assistindo (varios pedidos em paralelo) ficaria 5 s mais lento por pedido.
-// 404/JSON invalido NAO contam: id desconhecido nao e provedor fora do ar.
-static pthread_mutex_t pausaTrava = PTHREAD_MUTEX_INITIALIZER;
-static time_t pausaAte;
-
-static int nuvioPausado(void) {
-  int p;
-  pthread_mutex_lock(&pausaTrava);
-  p = pausaAte && time(NULL) < pausaAte;
-  pthread_mutex_unlock(&pausaTrava);
-  return p;
-}
-static void nuvioPausar(void) {
-  pthread_mutex_lock(&pausaTrava);
-  pausaAte = time(NULL) + METAPROV_PAUSA_S;
-  pthread_mutex_unlock(&pausaTrava);
-}
-void metaprov_zerar_pausa(void) {
-  pthread_mutex_lock(&pausaTrava);
-  pausaAte = 0;
-  pthread_mutex_unlock(&pausaTrava);
-}
+// Mantido por compatibilidade de assinatura com testes/chamadores legados.
+void metaprov_zerar_pausa(void) {}
 
 // rede_baixar entrega NULL para tudo que nao e 2xx, entao aqui "sem corpo" =
 // st 0, que pausa o Nuvio. Por isso so vai ao Nuvio o id que o manifesto dele
@@ -54,11 +32,6 @@ char *metaprov_get_rede(const char *url, int seg, int *st, void *ctx) {
   marco(msg);
   if (st) *st = c ? 200 : 0;
   return c;
-}
-
-// idPrefixes do manifesto (catalog.nuvio.tv/manifest.json): "tt" e "tmdb:".
-static int idDoNuvio(const char *id) {
-  return id && (!strncmp(id, "tt", 2) || !strncmp(id, "tmdb:", 5));
 }
 
 // So [A-Za-z0-9-]: o codigo vai dentro de JSON e de URL.
@@ -136,7 +109,7 @@ void metaprov_duracao(char *s, size_t n) {
 }
 
 void metaprov_chave(char *dst, size_t n, const char *tipo, const char *id) {
-  snprintf(dst, n, "nuvio:%s/%s/%s", metaprov_idioma(), tipo ? tipo : "",
+  snprintf(dst, n, "cine:%s/%s/%s", metaprov_idioma(), tipo ? tipo : "",
            id ? id : "");
 }
 
@@ -165,36 +138,25 @@ int metaprov_busca_valida(const char *corpo) {
   return *pulaEsp(p + 1) == '[';
 }
 
-static int falhaDeRede(int st) { return st == 0 || st >= 500; }
-
 char *metaprov_meta_com(const char *tipo, const char *id, int seg_cine,
                         MetaprovGet get, void *ctx, int *prov) {
   char url[400], *c;
-  int st = 0, segN = seg_cine > 0 && seg_cine < METAPROV_NUVIO_S ? seg_cine
-                                                                 : METAPROV_NUVIO_S;
+  int st = 0;
   if (!get) get = metaprov_get_rede;
   if (prov) *prov = -1;
   if (!tipo || !id || !id[0]) return NULL;
-  if (idDoNuvio(id) && !nuvioPausado()) {
-    metaprov_url_meta(url, sizeof url, METAPROV_NUVIO, tipo, id, metaprov_idioma());
-    c = get(url, segN, &st, ctx);
-    if (c && metaprov_meta_valido(c)) {
-      if (prov) *prov = METAPROV_NUVIO;
-      printf("[meta] %s/%s: catalogo do Nuvio (%s)\n", tipo, id, metaprov_idioma());
-      return c;
-    }
-    free(c);
-    if (falhaDeRede(st)) nuvioPausar();
-    printf("[meta] %s/%s: catalogo do Nuvio sem ficha (http %d); Cinemeta\n",
-           tipo, id, st);
-  }
+  // Usa diretamente o Cinemeta oficial (v3-cinemeta.strem.io) — mesmo provedor
+  // do BestCine Desktop/Mobile, mantendo temporadas/episodios 100% alinhados
+  // sem depender do servidor externo catalog.nuvio.tv.
   metaprov_url_meta(url, sizeof url, METAPROV_CINEMETA, tipo, id, NULL);
-  c = get(url, seg_cine, &st, ctx);
-  if (c) {
+  c = get(url, seg_cine > 0 ? seg_cine : 15, &st, ctx);
+  if (c && metaprov_meta_valido(c)) {
     if (prov) *prov = METAPROV_CINEMETA;
     printf("[meta] %s/%s: Cinemeta\n", tipo, id);
+    return c;
   }
-  return c;
+  free(c);
+  return NULL;
 }
 
 // Validate the entire response before either positive or negative caching.
@@ -297,23 +259,13 @@ char *metaprov_busca_com(const char *tipo, const char *termo, int seg_nuvio,
                          int seg_cine, MetaprovGet get, void *ctx, int *prov) {
   char url[600], *c;
   int st = 0;
+  (void)seg_nuvio;
   if (!get) get = metaprov_get_rede;
   if (prov) *prov = -1;
   if (!tipo || !termo) return NULL;
-  if (!nuvioPausado()) {
-    metaprov_url_busca(url, sizeof url, METAPROV_NUVIO, tipo, termo, metaprov_idioma());
-    c = get(url, seg_nuvio > 0 ? seg_nuvio : METAPROV_NUVIO_S, &st, ctx);
-    if (c && metaprov_busca_valida(c)) {
-      if (prov) *prov = METAPROV_NUVIO;
-      return c;
-    }
-    free(c);
-    if (falhaDeRede(st)) nuvioPausar();
-    printf("[meta] busca %s: Nuvio falhou (http %d); Cinemeta\n", tipo, st);
-  }
   if (seg_cine < 0) return NULL;   // #231: Cinemeta fora da busca
   metaprov_url_busca(url, sizeof url, METAPROV_CINEMETA, tipo, termo, NULL);
-  c = get(url, seg_cine, &st, ctx);
+  c = get(url, seg_cine > 0 ? seg_cine : 10, &st, ctx);
   if (c && !metaprov_busca_valida(c)) { free(c); c = NULL; }
   if (c && prov) *prov = METAPROV_CINEMETA;
   return c;
