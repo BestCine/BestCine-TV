@@ -1064,7 +1064,6 @@ void wpui_painel_desenhar(Uint32 agora) {
 
   /* Fundo da gaveta lateral */
   GfxRect bg = { x, 0.0f, WPP_LARGURA, NV_TELA_H };
-  gfx_cor((GfxRect){ x - 18.0f, 0.0f, 18.0f, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.0f, 0.35f * alfa);
   gfx_cor(bg, 0.0f, 0.055f, 0.068f, 0.098f, 0.95f * alfa);
   gfx_cor((GfxRect){ x, 0.0f, 1.5f, NV_TELA_H }, 0.0f, 1.0f, 1.0f, 1.0f, 0.14f * alfa);
 
