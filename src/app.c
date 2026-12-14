@@ -3655,7 +3655,13 @@ static void wpAbrirMidiaDaSala(const WpMedia *m) {
   if (menu_aberto()) menu_fechar();
   if (detail_aberto()) detail_fechar_seco();
   if (vertudo_aberta()) vertudo_fechar_seco();
-  if (stream_folha_aberta()) stream_folha_fechar();
+  if (stream_folha_aberta()) {
+    SDL_Event evEsc;
+    memset(&evEsc, 0, sizeof evEsc);
+    evEsc.type = SDL_KEYDOWN;
+    evEsc.key.keysym.sym = SDLK_ESCAPE;
+    stream_folha_evento(&evEsc);
+  }
 
   if (wp_media_eh_tv(m)) {
     CatItem it;
