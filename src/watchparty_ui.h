@@ -19,6 +19,7 @@ void wpui_painel_abrir(const WpMedia *midiaAtual, double posAtualSec, int pausad
 void wpui_painel_fechar(void);
 int  wpui_painel_aberto(void);
 int  wpui_painel_visivel(void);
+float wpui_painel_largura_ocupada(void);
 void wpui_painel_atualizar_contexto(const WpMedia *midiaAtual, double posAtualSec, int pausadoAtual);
 void wpui_painel_evento(const SDL_Event *e);
 void wpui_painel_atualizar(float dt, Uint32 agora);

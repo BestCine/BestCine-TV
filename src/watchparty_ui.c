@@ -692,7 +692,7 @@ void wpui_tela_desenhar(Uint32 agora) {
  * B. Gaveta lateral direita dentro do Player (VOD e TV ao vivo)
  * ========================================================================= */
 
-#define WPP_LARGURA 560.0f
+#define WPP_LARGURA 520.0f
 
 enum {
   WPP_ABA_SESSAO = 0,
@@ -854,6 +854,10 @@ int wpui_painel_aberto(void) {
 
 int wpui_painel_visivel(void) {
   return pnAberto || pnSlide > 0.01f;
+}
+
+float wpui_painel_largura_ocupada(void) {
+  return pnAberto ? WPP_LARGURA : 0.0f;
 }
 
 void wpui_painel_atualizar_contexto(const WpMedia *midiaAtual, double posAtualSec, int pausadoAtual) {

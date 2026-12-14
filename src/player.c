@@ -1658,7 +1658,22 @@ static float suaveEnc(float t) {
 // no rodape, entao o espaco que se abre tem de ser embaixo.
 static PlrRect destinoComRecuo(PlrRect d) {
   float k = encolhe;
+  float wpW = (!mini && aberto && !saindo) ? wpui_painel_largura_ocupada() : 0.0f;
   PlrRect o;
+  if (wpW > 1.0f && d.w > 1.0f && d.h > 1.0f) {
+    float availW = NV_TELA_W - wpW;
+    float availH = NV_TELA_H;
+    if (availW < 320.0f) availW = 320.0f;
+    float sx = availW / d.w;
+    float sy = availH / d.h;
+    float s = sx < sy ? sx : sy;
+    if (s > 1.0f) s = 1.0f;
+    o.w = d.w * s;
+    o.h = d.h * s;
+    o.x = (availW - o.w) * 0.5f;
+    o.y = (availH - o.h) * 0.5f;
+    return o;
+  }
   if (k > 0.999f) return d;
   o.w = d.w * k;
   o.h = d.h * k;
@@ -5058,8 +5073,16 @@ void player_atualizar(float dt, Uint32 agora) {
   }
   if (!posVisSolto) { posVis = posSeg; posVisV = 0.0f; }
 
-  /* Watch Party: atualiza gaveta lateral, recebe comandos de play/pause/seek e corrige deriva */
+  /* Watch Party: atualiza gaveta lateral, ajusta janela do video ao lado do painel e sincroniza */
   wpui_painel_atualizar(dt, agora);
+  {
+    static int wpPainelAntes = 0;
+    int wpAgora = wpui_painel_aberto();
+    if (wpAgora != wpPainelAntes) {
+      wpPainelAntes = wpAgora;
+      if (comVideo && !mini) aplicarAspecto();
+    }
+  }
   if (wpui_painel_aberto()) {
     WpMedia wm;
     plrMontarWpMedia(&wm);
