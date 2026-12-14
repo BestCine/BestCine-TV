@@ -74,6 +74,7 @@ static const char *icone(int b) {
     case AV_B_AOVIVO: return "pl_skip-forward";
     case AV_B_ASPECTO: return "pl_ratio";
     case AV_B_ULTIMO: return "pl_chevron-left";
+    case AV_B_PARTY: return "pl_users";
     default: return NULL;
   }
 }
@@ -93,6 +94,7 @@ const char *aovivo_rotulo(int b) {
     case AV_B_AOVIVO: return "Voltar ao vivo";
     case AV_B_ASPECTO: return "Proporção";
     case AV_B_ULTIMO: return "Último canal";
+    case AV_B_PARTY: return "Party";
     default: return "";
   }
 }

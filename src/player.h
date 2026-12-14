@@ -209,6 +209,8 @@ void player_atualizar(float dt, Uint32 agora);
 void player_desenhar(Uint32 agora);
 int  player_quer_sair(void);  // 1 assim que o Back foi apertado
 void player_encerrar(void);
+void player_wp_definir_pausa(int paused);
+void player_wp_buscar(double posSeg);
 // Manual source replacement saves resume position without marking watched.
 void player_encerrar_fonte(void);
 // VOD na ilha: pausa antecipada durante a saida, conserva somente com ack,

@@ -28,6 +28,7 @@
 #include "ponteiro.h"
 #include "home.h"
 #include "colecoes.h"
+#include "sessao.h"
 #define NV_ESCALA_TELA   // o arquivo inteiro mede pela tela virtual (escala.h)
 #include "escala.h"
 #include <math.h>
@@ -133,7 +134,7 @@ static float menuEscala(void) {
 // "Inicio" sem acento era erro de portugues NA TELA. E "Busca", nao "Buscar":
 // os outros tres sao substantivos (Biblioteca, Ajustes) e o verbo destoava.
 // Rotulos e ordem conferidos na referencia.
-static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes" };
+static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Party", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes" };
 
 // ITEM ESCONDIDO (#162): Explorar, Guia, Agenda e Perfil somem da barra quando
 // desligados nos Ajustes. Inicio, Busca, Biblioteca e Ajustes ficam sempre —
@@ -141,10 +142,11 @@ static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Busca"
 // a linha: desenho, alvos do ponteiro e setas pulam o item, e o painel encolhe.
 static int mostra(int i) {
   switch (i) {
-    case MENU_EXPLORAR: return ajustes_menu_explorar();
-    case MENU_GUIA:     return ajustes_menu_guia();
-    case MENU_AGENDA:   return ajustes_menu_agenda();
-    case MENU_PERFIL:   return ajustes_menu_perfil();
+    case MENU_EXPLORAR:   return ajustes_menu_explorar();
+    case MENU_GUIA:       return ajustes_menu_guia();
+    case MENU_WATCHPARTY: return sessao_bc_ativa();
+    case MENU_AGENDA:     return ajustes_menu_agenda();
+    case MENU_PERFIL:     return ajustes_menu_perfil();
     default:            return 1;
   }
 }
@@ -197,11 +199,11 @@ static Uint32 buscaDesde;
 static int    aquecPasso = 0, aquecLayout = -1;
 static unsigned aquecProxQuadro = 0;
 static const char *const MENU_ICONES_TV[MENU_N] = {
-  "menu_home", "portal", "menu_guide", "menu_search",
+  "menu_home", "portal", "menu_guide", "pl_users", "menu_search",
   "menu_library", "menu_agenda", "menu_profile", "menu_settings"
 };
 static const char *const MENU_ICONES_TRACO[MENU_N] = {
-  "mt_inicio", "mt_explorar", "mt_guia", "mt_busca",
+  "mt_inicio", "mt_explorar", "mt_guia", "pl_users", "mt_busca",
   "mt_biblioteca", "mt_agenda", "mt_perfil", "mt_ajustes"
 };
 static void icone(int d, float cx, float cy, float s, float r, float g, float b, float a);
@@ -928,7 +930,7 @@ static int tvAtivo(void) { return ajustes_home_layout() == HOME_LAYOUT_DINAMICA;
 
 // Ordem do original: Inicio, Busca, Explorar... (o resto segue a ordem do app).
 static const int TV_ORDEM[MENU_N] = {
-  MENU_INICIO, MENU_BUSCAR, MENU_EXPLORAR, MENU_GUIA, MENU_AGENDA,
+  MENU_INICIO, MENU_BUSCAR, MENU_EXPLORAR, MENU_GUIA, MENU_WATCHPARTY, MENU_AGENDA,
   MENU_BIBLIOTECA, MENU_PERFIL, MENU_AJUSTES
 };
 static const char *tvRotulo(int d) { return menu_rotulo(d); }

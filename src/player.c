@@ -135,6 +135,8 @@ extern int trakt_scrobble_alvo(int, const TraktScrobbleAlvo *, double, double,
 #include "xtream.h"
 #include "perfis.h"
 #include "sessao.h"
+#include "watchparty.h"
+#include "watchparty_ui.h"
 #include "legref.h"    // cabecalhos da fonte na leitura da referencia
 #include "legsync.h"   // F05 AutoSync: lifecycle + offset (hunks marcados F05)
 #include "progresso.h"
@@ -236,7 +238,7 @@ extern int trakt_scrobble_alvo(int, const TraktScrobbleAlvo *, double, double,
 // IDs estaveis: a ordem visual e de navegacao vem de transporteAcoes.
 // Na serie, Anterior/Proximo ficam ao lado do Play; o restante conserva a ordem.
 enum { PLR_PLAY, PLR_CC, PLR_AUDIO, PLR_ASPECTO,
-       PLR_FONTES, PLR_EPISODIOS, PLR_PROXIMO, PLR_REINICIAR, PLR_NESTE, PLR_NBTNS };
+       PLR_FONTES, PLR_EPISODIOS, PLR_PROXIMO, PLR_REINICIAR, PLR_NESTE, PLR_PARTY, PLR_NBTNS };
 
 // Avanco em curso: enquanto vale, posSeg e do DONO e nao do pipeline.
 static int    scrubbing, scrubPassos, scrubTocava, scrubDir, scrubToque;
@@ -2895,6 +2897,7 @@ static void fecharSessao(int manter, int trocaFonte) {
 }
 
 void player_encerrar(void) {
+  wpui_painel_fechar();
   if (retido) player_descartar_retido(); else fecharSessao(0, 0);
 }
 
@@ -3377,6 +3380,7 @@ static int transporteAcoes(PlrAcao a[PLR_NBTNS]) {
   a[n++] = (PlrAcao){PLR_AUDIO, 1};
   a[n++] = (PlrAcao){PLR_ASPECTO, 1};
   a[n++] = (PlrAcao){PLR_FONTES, 1};
+  if (sessao_bc_ativa()) a[n++] = (PlrAcao){PLR_PARTY, 1};
   if (temUltimoBotao()) a[n++] = (PlrAcao){PLR_EPISODIOS, 1};
   if (serie) a[n++] = (PlrAcao){PLR_NESTE, 1};
   return n;
@@ -3800,14 +3804,104 @@ static float fracCanal(void) {
 }
 
 static int avPodePausar(void);
+static int wpAplicandoSync = 0;
+
+static void plrMontarWpMedia(WpMedia *out) {
+  memset(out, 0, sizeof(*out));
+  out->sourceFileIdx = -1;
+  if (ehCanal()) {
+    int num = 0, tot = 0;
+    char cat[128] = "";
+    snprintf(out->type, sizeof(out->type), "tv");
+    snprintf(out->metaType, sizeof(out->metaType), "tv");
+    snprintf(out->metaId, sizeof(out->metaId), "%s", itemCanal.imdb);
+    snprintf(out->videoId, sizeof(out->videoId), "%s", itemCanal.imdb);
+    snprintf(out->title, sizeof(out->title), "%s", itemCanal.titulo[0] ? itemCanal.titulo : "Canal ao vivo");
+    snprintf(out->poster, sizeof(out->poster), "%s", itemCanal.poster);
+    snprintf(out->logo, sizeof(out->logo), "%s", itemCanal.logo[0] ? itemCanal.logo : itemCanal.poster);
+    snprintf(out->background, sizeof(out->background), "%s", itemCanal.backdrop);
+    if (guia_info_canal(itemCanal.imdb, &num, &tot, cat, sizeof(cat)) && cat[0]) {
+      snprintf(out->tvGroup, sizeof(out->tvGroup), "%s", cat);
+    } else if (itemCanal.genero[0]) {
+      snprintf(out->tvGroup, sizeof(out->tvGroup), "%s", itemCanal.genero);
+    }
+    out->isLiveTv = 1;
+    return;
+  }
+
+  const CatItem *c = item();
+  if (!c) return;
+  int ehSerie = (!strcmp(c->tipo, "series") || epE > 0);
+  snprintf(out->type, sizeof(out->type), "%s", ehSerie ? "series" : "movie");
+  snprintf(out->metaType, sizeof(out->metaType), "%s", ehSerie ? "series" : "movie");
+  snprintf(out->metaId, sizeof(out->metaId), "%s", c->imdb);
+  if (ehSerie && epE > 0) {
+    out->season = epT;
+    out->episode = epE;
+    snprintf(out->videoId, sizeof(out->videoId), "%s:%d:%d", c->imdb, epT, epE);
+  } else {
+    snprintf(out->videoId, sizeof(out->videoId), "%s", c->imdb);
+  }
+  snprintf(out->title, sizeof(out->title), "%s", c->titulo);
+  snprintf(out->poster, sizeof(out->poster), "%s", c->poster);
+  snprintf(out->background, sizeof(out->background), "%s", c->backdrop);
+  snprintf(out->logo, sizeof(out->logo), "%s", c->logo);
+  int stIdx = stream_atual();
+  const Stream *s = stIdx >= 0 ? stream_item(stIdx) : NULL;
+  if (s) {
+    snprintf(out->sourceName, sizeof(out->sourceName), "%s", s->rotulo);
+    snprintf(out->sourceFilename, sizeof(out->sourceFilename), "%s", s->arquivo);
+    snprintf(out->sourceBingeGroup, sizeof(out->sourceBingeGroup), "%s", s->bingeGroup);
+    snprintf(out->sourceInfoHash, sizeof(out->sourceInfoHash), "%s", s->infoHash);
+    out->sourceFileIdx = s->fileIdx;
+  }
+  out->isLiveTv = 0;
+}
+
+static void plrWpChaveMidiaAtual(char *dst, size_t tam) {
+  WpMedia m;
+  plrMontarWpMedia(&m);
+  wp_media_key(&m, dst, tam);
+}
+
+void player_wp_definir_pausa(int paused) {
+  if (!aberto || saindo || ehCanal()) return;
+  int alvoTocando = paused ? 0 : 1;
+  if (tocando == alvoTocando) return;
+  retomandoSalto = 0;
+  tocando = alvoTocando;
+  pausaPessoa = !tocando;
+  if (comVideo) video_pausar(!tocando);
+}
+
+void player_wp_buscar(double alvoSeg) {
+  if (!aberto || saindo || ehCanal() || !comVideo) return;
+  if (!isfinite(alvoSeg) || alvoSeg < 0.0) alvoSeg = 0.0;
+  if (duracaoSeg > 1.0f && alvoSeg > (double)duracaoSeg) alvoSeg = (double)duracaoSeg;
+  posSeg = posVis = (float)alvoSeg;
+  posVisSolto = 0;
+  video_buscar(alvoSeg);
+}
+
 static void alternarTocando(void) {
   // Canal sem janela de tempo nao pausa (ver avPodePausar): a tecla fisica de
   // Pause tambem cai aqui, e congelar um ao vivo so desincroniza o som.
   if (ehCanal() && !avPodePausar()) return;
+  if (!ehCanal() && !wpAplicandoSync) {
+    char mk[192];
+    plrWpChaveMidiaAtual(mk, sizeof(mk));
+    if (wp_controle_travado(mk)) {
+      wpui_mostrar_aviso("Apenas o anfitrião pode controlar a reprodução", SDL_GetTicks());
+      return;
+    }
+  }
   retomandoSalto = 0;
   tocando = !tocando;
   pausaPessoa = !tocando;
   if (comVideo) video_pausar(!tocando);
+  if (!ehCanal() && !wpAplicandoSync && wp_em_sala()) {
+    wp_publicar_playback(!tocando, (long long)(posSeg * 1000.0f), 1.0f);
+  }
 }
 
 // --- CANAL AO VIVO: fileira de botoes e dados do OSD proprio ----------------------
@@ -3864,6 +3958,7 @@ static int avBotoes(int *ids) {
 #ifdef NV_SHOT_HOOKS
   else if (shotFav) ids[n++] = AV_B_FAV;
 #endif
+  if (sessao_bc_ativa()) ids[n++] = AV_B_PARTY;
   ids[n++] = AV_B_AUDIO;
   ids[n++] = AV_B_LEGENDA;
   ids[n++] = AV_B_INFO;
@@ -3897,6 +3992,12 @@ static void avAtivar(int b) {
     case AV_B_RECARREGAR: pedRecarregar = 1; break;
     case AV_B_ULTIMO: pedUltimo = 1; break;
     case AV_B_FONTE: pedFontes = 1; break;
+    case AV_B_PARTY: {
+      WpMedia wm;
+      plrMontarWpMedia(&wm);
+      wpui_painel_abrir(&wm, 0.0, 0);
+      break;
+    }
   }
 }
 
@@ -4051,6 +4152,9 @@ static void buscarUsuario(double alvo) {
     if (!xtream_url_limitada(video_url_atual())) seekprobe_iniciar(video_url_atual(), video_cabecalhos());   // #557: own proxies handle Range
   creditosauto_destino(&creditosAuto, alvo);
   video_buscar(alvo);
+  if (!ehCanal() && !wpAplicandoSync && wp_em_sala()) {
+    wp_publicar_playback(!tocando, (long long)(alvo * 1000.0), 1.0f);
+  }
 #ifdef NV_TPK
   vooAtivo = 1; vooAlvo = alvo; vooDesde = SDL_GetTicks(); vooLivreEm = vooRetryEm = 0;
   vooTentativas = 0; vooFalhas = video_busca_falhas(); vooGer = fonteAcaoGeracao;
@@ -4132,6 +4236,14 @@ static void iniciarSalto(int toque) {
 
 static void saltar(int dir, int repeticao) {
   int novo = 0;
+  if (!ehCanal()) {
+    char mk[192];
+    plrWpChaveMidiaAtual(mk, sizeof(mk));
+    if (wp_controle_travado(mk)) {
+      wpui_mostrar_aviso("Apenas o anfitrião pode controlar a reprodução", SDL_GetTicks());
+      return;
+    }
+  }
   if (!scrubbing) {
     iniciarSalto(0);
     novo = 1;
@@ -4214,6 +4326,14 @@ static int ativarBotao(int i, int repetiu) {
     case PLR_REINICIAR: {
       // A held OK (including firmware repeat=0) restarts only once. This is
       // a user seek: preserve pause, tracks, opening policy and current URL.
+      if (!ehCanal()) {
+        char mk[192];
+        plrWpChaveMidiaAtual(mk, sizeof(mk));
+        if (wp_controle_travado(mk)) {
+          wpui_mostrar_aviso("Apenas o anfitrião pode controlar a reprodução", SDL_GetTicks());
+          return 0;
+        }
+      }
       double de = video_pos();
       int retomar = scrubbing && scrubTocava;
       if (repetiu || confirmacaoTransporteRetida) return 0;
@@ -4237,6 +4357,12 @@ static int ativarBotao(int i, int repetiu) {
     case PLR_CC: pedFaixas = 2; break;
     case PLR_AUDIO: pedFaixas = 1; break;
     case PLR_FONTES: pedFontes = 1; break;
+    case PLR_PARTY: {
+      WpMedia wm;
+      plrMontarWpMedia(&wm);
+      wpui_painel_abrir(&wm, posSeg, !tocando);
+      break;
+    }
     case PLR_NESTE: nesteAberto = 1; nesteT = epT; nesteE = epE; break;
     case PLR_EPISODIOS:
       if (ehCanal()) pedGuia = 1;
@@ -4264,6 +4390,10 @@ void player_evento(const SDL_Event *e) {
   if (e->type == SDL_KEYUP && (e->key.keysym.sym == SDLK_RETURN ||
       e->key.keysym.sym == SDLK_KP_ENTER || e->key.keysym.sym == SDLK_SPACE))
     confirmacaoTransporteRetida = 0;
+  if (aberto && !saindo && wpui_painel_aberto()) {
+    wpui_painel_evento(e);
+    return;
+  }
   // O painel de pos-reproducao come a tecla quando esta no ar; ele e a coisa
   // mais recente na tela e o dono esta olhando para ele. O 2 e o BAIXO: ele
   // dispensa o painel E pede a barra de tempo de volta, que e o gesto que o
@@ -4928,6 +5058,29 @@ void player_atualizar(float dt, Uint32 agora) {
   }
   if (!posVisSolto) { posVis = posSeg; posVisV = 0.0f; }
 
+  /* Watch Party: atualiza gaveta lateral, recebe comandos de play/pause/seek e corrige deriva */
+  wpui_painel_atualizar(dt, agora);
+  if (wpui_painel_aberto()) {
+    WpMedia wm;
+    plrMontarWpMedia(&wm);
+    wpui_painel_atualizar_contexto(&wm, posSeg, !tocando);
+  }
+  if (wp_em_sala() && !saindo && !ehCanal() && comVideo && video_pronto() &&
+      !esperandoFonte && !erroFonte && !scrubbing) {
+    int wpPaused = 0, wpSeek = 0;
+    double wpPosSec = 0.0;
+    if (wp_retirar_comando_playback(&wpPaused, &wpPosSec, &wpSeek)) {
+      wpAplicandoSync = 1;
+      if (wpSeek) player_wp_buscar(wpPosSec);
+      player_wp_definir_pausa(wpPaused);
+      wpAplicandoSync = 0;
+    } else {
+      char mk[192];
+      plrWpChaveMidiaAtual(mk, sizeof(mk));
+      wp_verificar_deriva(mk, 0, tocando, (double)posSeg, (double)duracaoSeg, agora);
+    }
+  }
+
   // TRAKT "NOW WATCHING" (#179). Ate a 1.5.3 o Trakt so ouvia pause/stop, ao
   // SAIR: nunca havia /scrobble/start, e sem ele o episodio nao aparece em
   // "Now Watching" nem o progresso anda durante a exibicao. Start depois de
@@ -5363,6 +5516,7 @@ static const char *iconeBotao(int i) {
     case PLR_PROXIMO:   return "pl_chevron-right";
     case PLR_REINICIAR: return "pl_rotate-ccw";
     case PLR_NESTE:     return "pl_users";
+    case PLR_PARTY:     return "pl_users";
     default:            return epE > 0 ? "pl_list-video" : "pl_film";
   }
 }
@@ -5376,6 +5530,7 @@ static const char *rotuloBotao(int i) {
     case PLR_PROXIMO:   return "Próximo episódio";
     case PLR_REINICIAR: return "Assistir do começo";
     case PLR_NESTE:     return "Neste episódio";
+    case PLR_PARTY:     return "Party";
     default:            return ehCanal() ? "Guia" : epE > 0 ? "Epis\xc3\xb3""dios" : "Relacionados";
   }
 }
@@ -6396,7 +6551,7 @@ static void capaReabertura(GfxRect furo, const CatItem *c, Uint32 agora) {
 }
 #endif
 
-void player_desenhar(Uint32 agora) {
+static void playerDesenharInterno(Uint32 agora) {
   if (!aberto) return;
   const CatItem *c = item();
   // COR VIVA: o titulo que TOCA manda na cor (abrindo, OSD, pausa, pos-play),
@@ -6968,6 +7123,13 @@ void player_desenhar(Uint32 agora) {
   desenharOsd(agora, a, ac, c);
 }
 
+void player_desenhar(Uint32 agora) {
+  if (!aberto) return;
+  playerDesenharInterno(agora);
+  wpui_desenhar_sobre_player(agora);
+  if (wpui_painel_visivel()) wpui_painel_desenhar(agora);
+}
+
 // O CORPO DO OSD (barra, titulo, Seekr, botoes, tempo, selos e o botao de
 // pular), na camada ampliada: tudo aqui mede pela tela virtual.
 static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c);
@@ -7504,6 +7666,9 @@ static void playerBotaoVodA11y(int bt, char *dst, size_t cap) {
       break;
     case PLR_NESTE:
       snprintf(dst, cap, "Neste episódio, botão");
+      break;
+    case PLR_PARTY:
+      snprintf(dst, cap, "Sessão em grupo, botão");
       break;
     default: {
       const char *rot = rotuloBotao(bt);

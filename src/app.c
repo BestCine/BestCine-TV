@@ -88,6 +88,8 @@
 #include "agendaui.h"
 #include "agenda.h"
 #include "agendaviso.h"
+#include "watchparty.h"
+#include "watchparty_ui.h"
 #include "perfil.h"
 #include "salvos.h"
 #include "contapend.h"
@@ -874,7 +876,7 @@ static int sair = 0;
 const char *app_tela_nome(void) {
   static const char *const NOMES[] = {
     "login", "escolha-perfil", "home", "explorar", "guia", "busca", "biblioteca", "perfil",
-    "ajustes", "diagnostico", "player", "social", "addons", "agenda", "livetv-diag", "plugins"
+    "ajustes", "diagnostico", "player", "social", "addons", "agenda", "livetv-diag", "plugins", "party"
   };
   if (stream_folha_aberta()) return "fontes";
   if (episodios_aberto()) return "episodios";
@@ -916,6 +918,7 @@ SIDEBAR_TOQUE_TELA(sidebarToqueAddons, TELA_ADDONS)
 SIDEBAR_TOQUE_TELA(sidebarToqueAgenda, TELA_AGENDA)
 SIDEBAR_TOQUE_TELA(sidebarToqueLiveTVDiag, TELA_LIVETV_DIAG)
 SIDEBAR_TOQUE_TELA(sidebarToquePlugins, TELA_PLUGINS)
+SIDEBAR_TOQUE_TELA(sidebarToqueParty, TELA_WATCHPARTY)
 #undef SIDEBAR_TOQUE_TELA
 static void sidebarToqueDetalhe(void) {
   if (!sidebarToquePode() || !detail_aberto()) return;
@@ -946,6 +949,7 @@ static void sidebarToqueRegistrar(int contexto) {
       case TELA_AGENDA: fn = sidebarToqueAgenda; break;
       case TELA_LIVETV_DIAG: fn = sidebarToqueLiveTVDiag; break;
       case TELA_PLUGINS: fn = sidebarToquePlugins; break;
+      case TELA_WATCHPARTY: fn = sidebarToqueParty; break;
       default: break;
     }
   }
@@ -1064,6 +1068,7 @@ static void trocarTela(Tela nova) {
     case TELA_AJUSTES:    ajustes_iniciar();    break;
     case TELA_DIAGNOSTICO: diagnostico_iniciar(); break;
     case TELA_LIVETV_DIAG: livetvdiag_iniciar(); break;
+    case TELA_WATCHPARTY:  wpui_tela_abrir();    break;
     default: break;
   }
 }
@@ -3582,6 +3587,125 @@ static void tentarProximaFonteVOD(void) {
 // em toda troca de canal; o "0" e o botao do OSD voltam a ele (e trocam de lugar).
 static char ultCanalId[80], ultCanalNome[140], ultCanalBase[600];
 static char atualCanalBase[600];
+
+static int     wpAplicandoMidia = 0;
+static int     wpTemAlvoFonte   = 0;
+static WpMedia wpAlvoFonte;
+static char    wpUltPubChave[384] = "";
+
+static void wpMontarMidiaAtual(WpMedia *out, const Stream *s) {
+  memset(out, 0, sizeof(*out));
+  out->sourceFileIdx = -1;
+  if (player_id_canal()[0]) {
+    int num = 0, tot = 0;
+    char cat[128] = "";
+    const CatItem *c = cat_item(player_indice());
+    snprintf(out->type, sizeof(out->type), "tv");
+    snprintf(out->metaType, sizeof(out->metaType), "tv");
+    snprintf(out->metaId, sizeof(out->metaId), "%s", player_id_canal());
+    snprintf(out->videoId, sizeof(out->videoId), "%s", player_id_canal());
+    snprintf(out->title, sizeof(out->title), "%s",
+             player_titulo_canal()[0] ? player_titulo_canal() : (c ? c->titulo : "Canal ao vivo"));
+    if (c) {
+      snprintf(out->poster, sizeof(out->poster), "%s", c->poster);
+      snprintf(out->logo, sizeof(out->logo), "%s", c->logo[0] ? c->logo : c->poster);
+      snprintf(out->background, sizeof(out->background), "%s", c->backdrop);
+    }
+    if (guia_info_canal(out->metaId, &num, &tot, cat, sizeof(cat)) && cat[0]) {
+      snprintf(out->tvGroup, sizeof(out->tvGroup), "%s", cat);
+    } else if (c && c->genero[0]) {
+      snprintf(out->tvGroup, sizeof(out->tvGroup), "%s", c->genero);
+    }
+    out->isLiveTv = 1;
+    return;
+  }
+
+  const CatItem *c = cat_item(player_indice());
+  int t = 0, e = 0;
+  player_episodio_atual(&t, &e);
+  if (!c) return;
+  int ehSerie = (!strcmp(c->tipo, "series") || e > 0);
+  snprintf(out->type, sizeof(out->type), "%s", ehSerie ? "series" : "movie");
+  snprintf(out->metaType, sizeof(out->metaType), "%s", ehSerie ? "series" : "movie");
+  snprintf(out->metaId, sizeof(out->metaId), "%s", c->imdb);
+  if (ehSerie && e > 0) {
+    out->season = t;
+    out->episode = e;
+    snprintf(out->videoId, sizeof(out->videoId), "%s:%d:%d", c->imdb, t, e);
+  } else {
+    snprintf(out->videoId, sizeof(out->videoId), "%s", c->imdb);
+  }
+  snprintf(out->title, sizeof(out->title), "%s", c->titulo);
+  snprintf(out->poster, sizeof(out->poster), "%s", c->poster);
+  snprintf(out->background, sizeof(out->background), "%s", c->backdrop);
+  snprintf(out->logo, sizeof(out->logo), "%s", c->logo);
+  if (s) {
+    snprintf(out->sourceName, sizeof(out->sourceName), "%s", s->rotulo);
+    snprintf(out->sourceFilename, sizeof(out->sourceFilename), "%s", s->arquivo);
+    snprintf(out->sourceBingeGroup, sizeof(out->sourceBingeGroup), "%s", s->bingeGroup);
+    snprintf(out->sourceInfoHash, sizeof(out->sourceInfoHash), "%s", s->infoHash);
+    out->sourceFileIdx = s->fileIdx;
+  }
+  out->isLiveTv = 0;
+}
+
+static void tocarCanal(const CatItem *it);
+static void wpAbrirMidiaDaSala(const WpMedia *m) {
+  if (!m || !m->metaId[0]) return;
+  if (menu_aberto()) menu_fechar();
+  if (detail_aberto()) detail_fechar_seco();
+  if (vertudo_aberta()) vertudo_fechar_seco();
+  if (stream_folha_aberta()) stream_folha_fechar();
+
+  if (wp_media_eh_tv(m)) {
+    CatItem it;
+    memset(&it, 0, sizeof(it));
+    guia_preparar_busca();
+    if (!guia_item_do_canal(m->metaId, m->title, "", &it)) {
+      snprintf(it.imdb, sizeof(it.imdb), "%s", m->metaId);
+      snprintf(it.tipo, sizeof(it.tipo), "channel");
+      snprintf(it.titulo, sizeof(it.titulo), "%s", m->title[0] ? m->title : "Canal ao vivo");
+      snprintf(it.poster, sizeof(it.poster), "%s", m->poster[0] ? m->poster : m->logo);
+      snprintf(it.logo, sizeof(it.logo), "%s", m->logo[0] ? m->logo : m->poster);
+      snprintf(it.backdrop, sizeof(it.backdrop), "%s", m->background);
+      snprintf(it.genero, sizeof(it.genero), "%s", m->tvGroup);
+    }
+    if (player_mini_ativo()) player_fechar_mini();
+    wpAplicandoMidia = 1;
+    tocarCanal(&it);
+    wpAplicandoMidia = 0;
+    return;
+  }
+
+  int ni = cat_indice_por_imdb(m->metaId);
+  if (ni < 0) {
+    CatItem it;
+    memset(&it, 0, sizeof(it));
+    snprintf(it.imdb, sizeof(it.imdb), "%s", m->metaId);
+    snprintf(it.tipo, sizeof(it.tipo), "%s", strcmp(m->type, "series") == 0 ? "series" : "movie");
+    snprintf(it.titulo, sizeof(it.titulo), "%s", m->title[0] ? m->title : m->metaId);
+    snprintf(it.poster, sizeof(it.poster), "%s", m->poster);
+    snprintf(it.backdrop, sizeof(it.backdrop), "%s", m->background);
+    snprintf(it.logo, sizeof(it.logo), "%s", m->logo);
+    ni = cat_acrescentar(&it);
+  }
+  if (ni < 0) return;
+
+  wpAplicandoMidia = 1;
+  wpAlvoFonte = *m;
+  wpTemAlvoFonte = 1;
+  limparFonteVOD();
+  if (player_aberto() || player_retido()) player_encerrar();
+  diagnostico_cancelar_vazao();
+  player_abrir(ni, NULL);
+  if (strcmp(m->type, "series") == 0 && m->episode > 0) {
+    player_definir_episodio(m->season, m->episode);
+  }
+  buscarParaPlayer();
+  aguardandoFonte = 1;
+  wpAplicandoMidia = 0;
+}
+
 static void tocarCanal(const CatItem *it) {
   int ni;
   if (!it || !it->imdb[0]) return;
@@ -3618,6 +3742,11 @@ static void tocarCanal(const CatItem *it) {
   }
   aguardandoFonte = 1;
   marco("guia: buscando fontes do canal");
+  if (!wpAplicandoMidia && wp_em_sala() && wp_eh_host()) {
+    WpMedia wm;
+    wpMontarMidiaAtual(&wm, NULL);
+    if (wm.metaId[0]) wp_publicar_midia(&wm, 0);
+  }
 }
 
 // O CANAL NO AR VAI PARA O GUIA, sem recarregar (25/09/2026). O mesmo fluxo
@@ -3825,6 +3954,7 @@ int app_iniciar(const char *dirArte) {
   menu_iniciar();
   arranque_etapa("app_iniciar/perfil_iniciar");
   perfil_iniciar();
+  wp_iniciar();
   // ANTES do primeiro sync e da primeira descoberta: salvos_aplicar_catalogo
   // marca `naLista` no catalogo do cache, entao o painel e a Biblioteca ja
   // abrem certos no primeiro quadro. Ler depois faria a lista local piscar.
@@ -4109,6 +4239,7 @@ static int azulPodeAbrirSalvos(const SDL_Event *e) {
     case TELA_HOME: case TELA_EXPLORAR: case TELA_BUSCA: case TELA_BIBLIOTECA:
     case TELA_PERFIL: case TELA_SOCIAL: case TELA_ADDONS: case TELA_PLUGINS:
     case TELA_AGENDA: return 1;
+    case TELA_WATCHPARTY: return !wpui_tela_teclado_ativo();
     default: return 0;
   }
 }
@@ -4749,6 +4880,7 @@ void app_evento(const SDL_Event *e) {
     case TELA_AJUSTES:    ajustes_evento(e);    break;
     case TELA_DIAGNOSTICO: diagnostico_evento(e); break;
     case TELA_LIVETV_DIAG: livetvdiag_evento(e); break;
+    case TELA_WATCHPARTY:  wpui_tela_evento(e);   break;
     default:              home_evento(e);       break;
   }
 
@@ -4760,7 +4892,8 @@ void app_evento(const SDL_Event *e) {
   // app_atualizar. Diferido por um quadro, as teclas que vierem logo depois do
   // ESQUERDA — e num controle elas vem — sao entregues a tela de tras, que
   // ainda acha que e a dona do foco.
-  if (tela == TELA_HOME && home_pediu_menu() && sidebar_permitida()) {
+  if (((tela == TELA_HOME && home_pediu_menu()) ||
+       (tela == TELA_WATCHPARTY && wpui_tela_saiu_esquerda())) && sidebar_permitida()) {
     menu_abrir();
     saiuPorEsquerda = saiuPorCima = 0;
   }
@@ -4981,6 +5114,7 @@ static void appA11yPasso(void) {
         else { tituloTela = "Início"; }
         break;
       case TELA_GUIA:           tituloTela = "TV ao vivo"; break;
+      case TELA_WATCHPARTY:     tituloTela = "Party"; break;
       case TELA_BUSCA:          tituloTela = "Buscar"; break;
       case TELA_BIBLIOTECA:     tituloTela = "Biblioteca"; break;
       case TELA_EXPLORAR:       tituloTela = "Explorar"; break;
@@ -5671,7 +5805,8 @@ void app_atualizar(float dt, Uint32 agora) {
               || (tela == TELA_PERFIL      && perfil_quer_sair())
               || (tela == TELA_SOCIAL      && amigoperfil_quer_sair())
               || (tela == TELA_AJUSTES    && ajustes_quer_sair())
-              || (tela == TELA_DIAGNOSTICO && diagnostico_quer_sair());
+              || (tela == TELA_DIAGNOSTICO && diagnostico_quer_sair())
+              || (tela == TELA_WATCHPARTY && wpui_tela_quer_sair());
     if (fechar) {
       // ESQUERDA na borda abre a barra SOBRE a tela atual. Voltar continua
       // sendo a saída normal para a Home; assim o foco da tela não é perdido
@@ -5729,6 +5864,7 @@ void app_atualizar(float dt, Uint32 agora) {
         else trocarTela(TELA_GUIA);
         break;
       case MENU_EXPLORAR:   trocarTela(TELA_EXPLORAR);   break;
+      case MENU_WATCHPARTY: trocarTela(TELA_WATCHPARTY); break;
       case MENU_BUSCAR:     trocarTela(TELA_BUSCA);      break;
       case MENU_BIBLIOTECA: trocarTela(TELA_BIBLIOTECA); break;
       case MENU_AGENDA:     trocarTela(TELA_AGENDA);     break;
@@ -6138,6 +6274,13 @@ void app_atualizar(float dt, Uint32 agora) {
       if (lembrada < 0)
         lembrada = base[0] ? (ajustes_fonte_manual() ? fontepref_escolher_manual(base)
                                                      : fontepref_escolher(base)) : -1;
+      int wpForcarAuto = 0;
+      if (wpTemAlvoFonte && stream_n() > 0) {
+        int wpIdx = wp_escolher_indice_fonte(&wpAlvoFonte);
+        if (wpIdx >= 0) lembrada = wpIdx;
+        wpTemAlvoFonte = 0;
+        wpForcarAuto = 1;
+      }
       stream_preferir(lembrada);
       // QUEM ESCOLHE E A PESSOA, quando ela pediu isso em Ajustes.
       //
@@ -6151,7 +6294,7 @@ void app_atualizar(float dt, Uint32 agora) {
       // vivo, e la a escolha ja e feita pela playlist que responde.
       //
       // #667: a remembered source sets the sheet's focus, never consent to play.
-      if (ajustes_fonte_manual() && stream_n() > 0) {
+      if (!wpForcarAuto && ajustes_fonte_manual() && stream_n() > 0) {
         aguardandoFonte = 0;
         folhaParaTocar = 1;
         nomeParaFolha(); stream_folha_abrir();
@@ -6237,6 +6380,17 @@ void app_atualizar(float dt, Uint32 agora) {
                  (unsigned)(SDL_GetTicks() - fonteVODDesde));
           fflush(stdout);
         } else definirFonteVOD(s->url);
+        if (!player_id_canal()[0] && !wpAplicandoMidia && wp_em_sala() && wp_eh_host()) {
+          WpMedia wm;
+          char chave[384], mk[192];
+          wpMontarMidiaAtual(&wm, s);
+          wp_media_key(&wm, mk, sizeof(mk));
+          snprintf(chave, sizeof(chave), "%s|%s|%s", mk, wm.sourceInfoHash, wm.sourceFilename);
+          if (wm.metaId[0] && strcmp(chave, wpUltPubChave) != 0) {
+            snprintf(wpUltPubChave, sizeof(wpUltPubChave), "%s", chave);
+            wp_publicar_midia(&wm, (long long)(player_posicao_seg() * 1000.0f));
+          }
+        }
         // Tocou por outra fonte, mas um servico de debrid ficou de fora por
         // conta sem plano: diz uma vez por sessao, sem bloquear nada.
         { int novo = debrid_sem_plano_novo();
@@ -6957,8 +7111,21 @@ void app_atualizar(float dt, Uint32 agora) {
     case TELA_AJUSTES:    ajustes_atualizar(dt, agora);    break;
     case TELA_DIAGNOSTICO: diagnostico_atualizar(dt, agora); break;
     case TELA_LIVETV_DIAG: livetvdiag_atualizar(dt, agora); break;
+    case TELA_WATCHPARTY:  wpui_tela_atualizar(dt, agora);  break;
     default:              home_painel_aberto(spainel_aberto());
                           home_atualizar(dt, agora);       break;
+  }
+  wp_atualizar(agora);
+  if (!wp_em_sala()) wpUltPubChave[0] = 0;
+  if (sessao_logada() && tela != TELA_LOGIN && tela != TELA_ESCOLHA_PERFIL) {
+    WpMedia wpAlvo;
+    if (wp_retirar_comando_midia(&wpAlvo)) {
+      wpAbrirMidiaDaSala(&wpAlvo);
+    } else if (tela == TELA_WATCHPARTY && wpui_tela_pediu_voltar_sala()) {
+      WpEstado wst;
+      wp_obter_estado(&wst);
+      if (wst.ativo && wst.media.metaId[0]) wpAbrirMidiaDaSala(&wst.media);
+    }
   }
   // TRAILER NO DESTAQUE: so com a home na frente de tudo. A lista e a mesma
   // ordem de app_evento — o que come tecla antes da home tambem esta na
@@ -7068,6 +7235,7 @@ static void desenharAtrasDoPainel(void *ctx) {
       case TELA_AJUSTES:    ajustes_desenhar(agora);    break;
       case TELA_DIAGNOSTICO: diagnostico_desenhar(agora); break;
       case TELA_LIVETV_DIAG: livetvdiag_desenhar(agora); break;
+      case TELA_WATCHPARTY:  wpui_tela_desenhar(agora);  break;
       default:              home_desenhar(agora);       break;
     }
   }
@@ -7125,6 +7293,7 @@ static void desenharAtrasDoPainel(void *ctx) {
                         : ajustes_menu_topo() ? -1.0f   // #461: a barra no topo fechada so mora na home
                         : (tela == TELA_EXPLORAR || tela == TELA_BUSCA ||
                            tela == TELA_BIBLIOTECA || tela == TELA_AGENDA ||
+                           tela == TELA_WATCHPARTY ||
                            tela == TELA_PERFIL || tela == TELA_AJUSTES) ? 1.0f : -1.0f);
     CAMADA_SE(menu_aberto());
     menu_desenhar(agora);
@@ -7285,7 +7454,8 @@ static int relogioCabe(void) {
   if (tela == TELA_HOME) { if (!homePronta) return 0; }
   else if (tela != TELA_EXPLORAR && tela != TELA_BUSCA &&
            tela != TELA_BIBLIOTECA && tela != TELA_PERFIL && tela != TELA_SOCIAL &&
-           tela != TELA_ADDONS && tela != TELA_PLUGINS && tela != TELA_AGENDA) return 0;
+           tela != TELA_ADDONS && tela != TELA_PLUGINS && tela != TELA_AGENDA &&
+           tela != TELA_WATCHPARTY) return 0;
   // O MENU ABERTO NAO ESCONDE MAIS O RELOGIO (Glass UI, mockup "ilha" tela 1):
   // a ilha do menu nasce logo abaixo da do relogio, na mesma margem
   // (ilha_posicionar), e as duas formam a coluna da esquerda.
@@ -7650,6 +7820,7 @@ void app_encerrar(void) {
   simkl_scrobble_drenar(3000);   // stop sem resposta fica em disco para retry
   legsync_destruir();   // F05: join dos fios do AutoSync, depois do player
   discord_encerrar();   // a atividade some na hora, sem esperar o Discord notar a queda
+  wp_encerrar();
   video_encerrar();    // solta o nome LS2 antes do processo sumir (deploy mata sem aviso)
   ajustes_encerrar();
   diagnostico_encerrar();
