@@ -1,6 +1,6 @@
 {
   "id": "com.bestcine.tv",
-  "version": "1.1.26",
+  "version": "1.1.27",
   "vendor": "BestCine",
   "type": "native",
   "main": "nuvio-proto",
