@@ -487,6 +487,64 @@ static int ehAddonTorrentioOficial(const char *base, const char *id) {
   return 1;
 }
 
+static int bcPlanoApoiadorOuVip(void) {
+  const char *p = sessao_bc_plano();
+  if (!p || !*p) return 0;
+  char low[64];
+  size_t k = 0;
+  for (; p[k] && k + 1 < sizeof low; k++)
+    low[k] = (char)tolower((unsigned char)p[k]);
+  low[k] = 0;
+  return strstr(low, "apoiador") != NULL || strstr(low, "vip") != NULL;
+}
+
+static int charEhAlnum(char c) {
+  unsigned char u = (unsigned char)c;
+  return isalnum(u) != 0;
+}
+
+static int textoContem4k(const char *s) {
+  if (!s || !*s) return 0;
+  for (const char *p = s; *p; p++) {
+    int antesOk = (p == s) || !charEhAlnum(p[-1]);
+    if (!antesOk) continue;
+    if ((p[0] == '4') && (p[1] == 'k' || p[1] == 'K') && !charEhAlnum(p[2])) return 1;
+    if (!strncmp(p, "2160", 4)) {
+      char d = p[4];
+      if (!charEhAlnum(d) || ((d == 'p' || d == 'P') && !charEhAlnum(p[5]))) return 1;
+    }
+    if (!strncasecmp(p, "uhd", 3) && !charEhAlnum(p[3])) return 1;
+    if (!strncasecmp(p, "ultra", 5)) {
+      const char *q = p + 5;
+      while (*q == ' ' || *q == '-' || *q == '_' || *q == '.') q++;
+      if (!strncasecmp(q, "hd", 2) && !charEhAlnum(q[2])) return 1;
+    }
+  }
+  return 0;
+}
+
+static void filtrarFontes4kTorrentioPlanoFree(const AddonPedido *origem, Stream *achados, int *n) {
+  if (!origem || !achados || !n || *n <= 0) return;
+  if (!sessao_bc_ativa()) return;
+  if (!ehAddonTorrentioOficial(origem->base, origem->id)) return;
+  if (bcPlanoApoiadorOuVip()) return;
+  int dst = 0;
+  for (int k = 0; k < *n; k++) {
+    const Stream *s = &achados[k];
+    int eh4k = (s->altura >= 2160) ||
+               textoContem4k(s->rotulo) ||
+               textoContem4k(s->descricao) ||
+               textoContem4k(s->arquivo) ||
+               textoContem4k(s->bingeGroup) ||
+               textoContem4k(s->url);
+    if (!eh4k) {
+      if (dst != k) achados[dst] = achados[k];
+      dst++;
+    }
+  }
+  *n = dst;
+}
+
 // O MESMO ADDON JA ESTA entre addon[0..ate)? (B4) A conta, a copia salva e o
 // addons.txt podiam trazer o addon repetido em variantes de URL, e cada copia
 // virava uma linha da lista, um manifesto, uma consulta. Fica a primeira.
@@ -3034,6 +3092,7 @@ static void *fioFontes(void *u) {
     // AIOStreams: "tt" e "kitsu"). O que ja veio pelo id do item vai para a tela
     // enquanto o outro pedido termina; depois so entra fonte que ainda nao veio.
     if (exUsar) {
+      filtrarFontes4kTorrentioPlanoFree(origem, achados, &n);
       if (exVivo && c->progresso && corpo && n > 0) {
         fonteAddonCarimbar(achados, n, i, origem->base);
         progMarcarSessao(c->sessao, i, achados, n, 1);
@@ -3044,7 +3103,10 @@ static void *fioFontes(void *u) {
       if (consultaCancelada(c)) { free(ex.l); free(corpo); free(achados); return NULL; }
       { int novos = idsExtrasJuntar(&ex, &achados, &n);
         if (novos > 0) printf("[addons] %s: +%d fontes pelos ids do mesmo titulo\n", origem->nome, novos); }
+      filtrarFontes4kTorrentioPlanoFree(origem, achados, &n);
       if (!corpo && ex.respondeu) corpo = strdup("{\"streams\":[]}");
+    } else {
+      filtrarFontes4kTorrentioPlanoFree(origem, achados, &n);
     }
     // 200 SEM o array "streams" de um addon de canais cujo manifesto so
     // declara conteudo ao vivo (capPresumida + soVivo — ver

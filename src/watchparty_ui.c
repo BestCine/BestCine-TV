@@ -223,6 +223,7 @@ static int   telaSaiuEsq      = 0;
 static int   telaPediuVoltar  = 0;
 static int   telaTecladoModo  = 0; /* 0=nenhum, 1=codigo */
 static Uint32 telaUltRefresh  = 0;
+static int   telaAutoRefreshN = 0;
 
 static WpPublicRoom telaSalas[WP_MAX_PUBLICAS];
 static int          telaNSalas = 0;
@@ -262,8 +263,10 @@ void wpui_tela_abrir(void) {
   telaTopoIdx = 0;
   telaBannerIdx = 0;
   wp_atualizar_status();
-  wp_carregar_publicas();
+  if (wp_publicas_ja_carregou()) wp_carregar_publicas_silencioso();
+  else wp_carregar_publicas();
   telaUltRefresh = SDL_GetTicks();
+  telaAutoRefreshN = 0;
 }
 
 int wpui_tela_quer_sair(void) {
@@ -326,6 +329,7 @@ void wpui_tela_evento(const SDL_Event *e) {
         wp_atualizar_status();
         wp_carregar_publicas();
         telaUltRefresh = SDL_GetTicks();
+        telaAutoRefreshN = 0;
         wpui_mostrar_aviso("Atualizando salas públicas...", SDL_GetTicks());
       }
     }
@@ -428,10 +432,11 @@ void wpui_tela_atualizar(float dt, Uint32 agora) {
     }
   }
 
-  /* Auto-refresh discreto das salas publicas a cada 15s enquanto a tela esta aberta */
-  if (agora - telaUltRefresh >= 15000u && !wp_publicas_carregando()) {
+  /* Auto-refresh silencioso e economico a cada 45s (max ~10 min parado na aba, sem piscar a tela) */
+  if (telaAutoRefreshN < 13 && agora - telaUltRefresh >= 45000u && !wp_publicas_carregando()) {
     telaUltRefresh = agora;
-    wp_carregar_publicas();
+    telaAutoRefreshN++;
+    wp_carregar_publicas_silencioso();
   }
 
   /* Rolagem suave da grade */
@@ -557,19 +562,22 @@ void wpui_tela_desenhar(Uint32 agora) {
   /* Area da grade com recorte */
   float areaH = NV_TELA_H - y - 34.0f;
   if (telaNSalas <= 0) {
-    GfxRect vz = { x0, y + 18.0f, larg, 260.0f };
-    gfx_cor(vz, 0.12f, 0.08f, 0.10f, 0.14f, 0.92f);
-    gfx_anel(vz, 0.12f, 1.5f, 1.0f, 1.0f, 1.0f, 0.10f);
-    gfx_icone((GfxRect){ vz.x + (vz.w - 56.0f) * 0.5f, vz.y + 42.0f, 56.0f, 56.0f },
-              "pl_users", ar, ag, ab, 0.85f);
-    const char *t1 = wp_publicas_carregando()
+    GfxRect vz = { x0, y + 18.0f, larg, 286.0f };
+    gfx_cor(vz, 0.14f, 0.06f, 0.09f, 0.15f, 0.94f);
+    gfx_anel(vz, 0.14f, 1.5f, ar, ag, ab, 0.24f);
+    GfxRect circ = { vz.x + (vz.w - 86.0f) * 0.5f, vz.y + 34.0f, 86.0f, 86.0f };
+    gfx_cor(circ, 0.5f, ar, ag, ab, 0.18f);
+    gfx_anel(circ, 0.5f, 1.5f, ar, ag, ab, 0.35f);
+    gfx_icone((GfxRect){ circ.x + 21.0f, circ.y + 21.0f, 44.0f, 44.0f },
+              "pl_users", ar, ag, ab, 0.95f);
+    const char *t1 = (!wp_publicas_ja_carregou() && wp_publicas_carregando())
       ? "Carregando salas públicas..."
       : "Nenhuma sala pública ativa no momento";
-    const char *t2 = "Use \"Entrar com código\" acima ou abra qualquer canal/filme e toque no botão Party no player para criar a sua.";
-    TxtLinha l1 = txt_linha(TXT_ILHA_NOME, t1, 240, 244, 252, 255);
-    txt_desenhar(l1, vz.x + (vz.w - (float)l1.w) * 0.5f, vz.y + 116.0f);
-    TxtLinha l2 = txt_linha_corta(TXT_ILHA_SUB, t2, 162, 172, 190, 255, vz.w - 100.0f);
-    txt_desenhar(l2, vz.x + (vz.w - (float)l2.w) * 0.5f, vz.y + 160.0f);
+    const char *t2 = "Use \"Entrar com código\" acima ou abra qualquer canal, filme ou série e toque no botão Party no player para criar a sua.";
+    TxtLinha l1 = txt_linha(TXT_ILHA_NOME, t1, 244, 247, 255, 255);
+    txt_desenhar(l1, vz.x + (vz.w - (float)l1.w) * 0.5f, vz.y + 138.0f);
+    TxtLinha l2 = txt_linha_corta(TXT_ILHA_SUB, t2, 168, 178, 198, 255, vz.w - 100.0f);
+    txt_desenhar(l2, vz.x + (vz.w - (float)l2.w) * 0.5f, vz.y + 184.0f);
   } else {
     gfx_recorte(x0 - 12.0f, y - 6.0f, larg + 24.0f, areaH + 12.0f);
     const int cols = 3;

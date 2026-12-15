@@ -37,6 +37,8 @@ static WpEstado        gEst;
 static WpPublicRoom    gPublicas[WP_MAX_PUBLICAS];
 static int             gNPublicas = 0;
 static int             gPublicasCarregando = 0;
+static int             gPublicasSilencioso = 0;
+static int             gPublicasJaCarregou = 0;
 
 static DiscordWs      *gWs = NULL;
 static char            gWsPartyId[64];
@@ -604,6 +606,8 @@ static void processarRespostaHttp(int tipo, int status, const char *resp) {
 
   if (tipo == WP_REQ_PUBLICAS) {
     gPublicasCarregando = 0;
+    gPublicasSilencioso = 0;
+    gPublicasJaCarregou = 1;
     if (resp && status >= 200 && status < 300) {
       gNPublicas = wp_parse_publicas_json(resp, gPublicas, WP_MAX_PUBLICAS);
       atualizarRelogioLocked(resp);
@@ -1185,25 +1189,43 @@ void wp_atualizar_status(void) {
   dispararHttp(WP_REQ_STATUS, 0, "/api/watch-party/status", NULL);
 }
 
-void wp_carregar_publicas(void) {
+static void carregarPublicasInterno(int silencioso) {
   pthread_mutex_lock(&gTrava);
   if (gPublicasCarregando) {
     pthread_mutex_unlock(&gTrava);
     return;
   }
   gPublicasCarregando = 1;
+  gPublicasSilencioso = silencioso ? 1 : 0;
   pthread_mutex_unlock(&gTrava);
   if (!dispararHttp(WP_REQ_PUBLICAS, 0, "/api/watch-party/public", NULL)) {
     pthread_mutex_lock(&gTrava);
     gPublicasCarregando = 0;
+    gPublicasSilencioso = 0;
     pthread_mutex_unlock(&gTrava);
   }
+}
+
+void wp_carregar_publicas(void) {
+  carregarPublicasInterno(0);
+}
+
+void wp_carregar_publicas_silencioso(void) {
+  carregarPublicasInterno(1);
 }
 
 int wp_publicas_carregando(void) {
   int r;
   pthread_mutex_lock(&gTrava);
-  r = gPublicasCarregando;
+  r = gPublicasCarregando && !gPublicasSilencioso;
+  pthread_mutex_unlock(&gTrava);
+  return r;
+}
+
+int wp_publicas_ja_carregou(void) {
+  int r;
+  pthread_mutex_lock(&gTrava);
+  r = gPublicasJaCarregou;
   pthread_mutex_unlock(&gTrava);
   return r;
 }

@@ -117,7 +117,9 @@ void wp_marcar_chat_lido(int aberto);
 
 /* Salas publicas (aba Party) */
 void wp_carregar_publicas(void);
+void wp_carregar_publicas_silencioso(void);
 int  wp_publicas_carregando(void);
+int  wp_publicas_ja_carregou(void);
 int  wp_obter_publicas(WpPublicRoom *dst, int max);
 
 /* Acoes da sala (assincronas via worker thread; nao travam a UI) */
