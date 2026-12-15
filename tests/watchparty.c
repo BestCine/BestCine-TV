@@ -100,6 +100,9 @@ static void testar_erros_ptbr(void) {
 
   wp_traduzir_erro("already_hosting", out, sizeof(out));
   assert(strstr(out, "ativa") != NULL);
+
+  wp_traduzir_erro("already_in_party", out, sizeof(out));
+  assert(strstr(out, "conectada") != NULL);
 }
 
 static void testar_parse_snapshot_e_publicas(void) {

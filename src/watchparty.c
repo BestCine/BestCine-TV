@@ -298,8 +298,12 @@ void wp_traduzir_erro(const char *code, char *dst, size_t tam) {
     copiarSeg(dst, tam, "Este canal ao vivo é exclusivo para contas Apoiador.");
   else if (strcmp(code, "already_hosting") == 0)
     copiarSeg(dst, tam, "Você já tem uma sessão em grupo ativa em outro aparelho. Encerre a sala atual antes de criar outra.");
+  else if (strcmp(code, "already_in_party") == 0)
+    copiarSeg(dst, tam, "Sua conta já está conectada nesta sessão em grupo em outro aparelho.");
   else if (strcmp(code, "unavailable") == 0)
     copiarSeg(dst, tam, "As sessões em grupo não estão disponíveis no momento.");
+  else if (strchr(code, ' ') != NULL)
+    copiarSeg(dst, tam, code);
   else
     copiarSeg(dst, tam, "Não foi possível conectar à sessão em grupo.");
 }
@@ -367,7 +371,14 @@ int wp_parse_snapshot_json(const char *json, WpEstado *st, char *errOut, size_t 
   if (!fim) fim = json + strlen(json);
 
   if (js_texto(json, fim, "error", errCode, sizeof errCode) && errCode[0]) {
-    if (errOut && errTam) copiarSeg(errOut, errTam, errCode);
+    if (errOut && errTam) {
+      char msgSrv[192] = {0};
+      if (js_texto(json, fim, "message", msgSrv, sizeof msgSrv) && msgSrv[0]) {
+        copiarSeg(errOut, errTam, msgSrv);
+      } else {
+        copiarSeg(errOut, errTam, errCode);
+      }
+    }
     return 0;
   }
 
