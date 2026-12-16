@@ -9744,11 +9744,11 @@ static void *buscarEps(void *u) {
           CatEp *tmp = malloc(sizeof(CatEp) * (size_t)neps);
           if (tmp) {
             int preenchidas = 0, i2;
-            // Sinopse sempre (#150). O NOME so num idioma que nao e o ingles
-            // (#176): em ingles o do Cinemeta ja e o do TMDB. Com o texto do
-            // addon na lista, o TMDB so preenche o que ficou vazio.
+            // Sinopse e nome no idioma do usuario (PT-BR): quando o idioma nao e ingles,
+            // sempre permite que o TMDB traduza titulos/sinopses que vieram em ingles
+            // do Cinemeta/addon (se o TMDB nao tiver traducao, preserva o texto existente).
             int textosEp = ajustes_tmdb_basico() ? DESC_EPT_SINOPSE | (idiomaNaoIngles() ? DESC_EPT_NOME : 0) |
-                           (epsDoAddon ? DESC_EPT_SO_VAZIO : 0) : 0;
+                           ((epsDoAddon && !idiomaNaoIngles()) ? DESC_EPT_SO_VAZIO : 0) : 0;
             for (i2 = 0; i2 < neps; i2++) {
               const CatEp *e0 = cat_episodio(alvoItem, i2);
               if (e0) tmp[i2] = *e0; else memset(&tmp[i2], 0, sizeof tmp[i2]);

@@ -84,7 +84,7 @@ int nuvem_configurar(const char *dirArte) {
 
 const char *nuvem_ultimo_erro(void) { return rede_ultimo_erro(); }
 int         nuvem_pronta(void)      { return bestcineUrl[0] != 0; }
-int         nuvem_supabase_pronta(void) { return url[0] && anon[0]; }
+int         nuvem_supabase_pronta(void) { return bestcineUrl[0] != 0; }
 const char *nuvem_bestcine_url(void){ return bestcineUrl; }
 const char *nuvem_url(void)         { return url; }
 const char *nuvem_anon(void)       { return anon; }
@@ -99,14 +99,14 @@ char *nuvem_post(const char *caminho, const char *corpoJson,
   char completo[900];
   char cabApi[1300], cabAut[3100];
   const char *cab[3];
+  const char *tok = (bearer && *bearer) ? bearer : anon;
   if (status) *status = 0;
-  if (!nuvem_supabase_pronta() || !caminho) return NULL;
+  if (!nuvem_supabase_pronta() || !caminho || !tok || !*tok) return NULL;
 
-  snprintf(completo, sizeof completo, "%s%s%s", url,
+  snprintf(completo, sizeof completo, "%s/api/app/sync%s%s", bestcineUrl,
            caminho[0] == '/' ? "" : "/", caminho);
-  snprintf(cabApi, sizeof cabApi, "apikey: %s", anon);
-  snprintf(cabAut, sizeof cabAut, "Authorization: Bearer %s",
-           (bearer && *bearer) ? bearer : anon);
+  snprintf(cabApi, sizeof cabApi, "apikey: %s", tok);
+  snprintf(cabAut, sizeof cabAut, "Authorization: Bearer %s", tok);
   cab[0] = cabApi;
   cab[1] = cabAut;
   cab[2] = NULL;
@@ -119,8 +119,6 @@ char *nuvem_rpc_com(const char *funcao, const char *corpoJson,
   char caminho[300];
   if (status) *status = 0;
   if (!funcao || !*funcao) return NULL;
-  // Nunca envia token nativo BestCine (bc_/usr_) para o Supabase do Nuvio.
-  if (bearer && (strncmp(bearer, "bc_", 3) == 0 || strncmp(bearer, "usr_", 4) == 0)) return NULL;
   snprintf(caminho, sizeof caminho, "/rest/v1/rpc/%s", funcao);
   return nuvem_post(caminho, corpoJson, bearer, status);
 }
@@ -152,13 +150,13 @@ char *nuvem_tabela(const char *tabela, const char *consulta,
                    const char *bearer, int *status) {
   char completo[1200], cabApi[1300], cabAut[3100];
   const char *cab[3];
+  const char *tok = (bearer && *bearer) ? bearer : anon;
   if (status) *status = 0;
-  if (!nuvem_supabase_pronta() || !tabela) return NULL;
-  snprintf(completo, sizeof completo, "%s/rest/v1/%s%s%s", url, tabela,
+  if (!nuvem_supabase_pronta() || !tabela || !tok || !*tok) return NULL;
+  snprintf(completo, sizeof completo, "%s/api/app/sync/rest/v1/%s%s%s", bestcineUrl, tabela,
            (consulta && *consulta) ? "?" : "", (consulta && *consulta) ? consulta : "");
-  snprintf(cabApi, sizeof cabApi, "apikey: %s", anon);
-  snprintf(cabAut, sizeof cabAut, "Authorization: Bearer %s",
-           (bearer && *bearer) ? bearer : anon);
+  snprintf(cabApi, sizeof cabApi, "apikey: %s", tok);
+  snprintf(cabAut, sizeof cabAut, "Authorization: Bearer %s", tok);
   cab[0] = cabApi;
   cab[1] = cabAut;
   cab[2] = NULL;
@@ -175,8 +173,8 @@ char *nuvem_addon_alternar(const char *consulta, int ativo, const char *bearer, 
 #endif
   if (status) *status = 0;
   if (!nuvem_supabase_pronta() || !bearer || !*bearer) return NULL;
-  snprintf(completo, sizeof completo, "%s/rest/v1/addons?%s", url, consulta);
-  snprintf(cabApi, sizeof cabApi, "apikey: %s", anon);
+  snprintf(completo, sizeof completo, "%s/api/app/sync/rest/v1/addons?%s", bestcineUrl, consulta);
+  snprintf(cabApi, sizeof cabApi, "apikey: %s", bearer);
   snprintf(cabAut, sizeof cabAut, "Authorization: Bearer %s", bearer);
   cab[0] = cabApi; cab[1] = cabAut; cab[2] = "Content-Type: application/json";
   cab[3] = "Prefer: return=representation"; cab[4] = NULL;

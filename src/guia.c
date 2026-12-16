@@ -1027,7 +1027,7 @@ static unsigned favNuvemGeracao = 1;
 static int favNuvemPullEmVoo = 0;
 static int favNuvemPronto = 0;
 static int favNuvemHasRemote = 0;
-static char favNuvemTokenSync[96];
+static char favNuvemTokenSync[112];
 static char favNuvemRem[G_MAX_FAV][128];
 static int favNuvemRemN = 0;
 
@@ -1072,8 +1072,11 @@ static void favNuvemPushDisparar(const char *modo) {
   if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
   if (strncmp(tok, "bc_", 3)) return;
 
+  int pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
   jsw_iniciar(&w);
   jsw_obj_ini(&w);
+  jsw_ci(&w, "profile_id", pid);
   jsw_cs(&w, "mode", (modo && modo[0]) ? modo : "replace");
   jsw_chave(&w, "favorites");
   jsw_arr_ini(&w);
@@ -1145,15 +1148,18 @@ static void *favNuvemPullFio(void *u) {
 }
 
 static void favNuvemPullDisparar(void) {
-  char tok[96], esc[200];
+  char tok[96], esc[200], chaveSync[112];
   const char *base = nuvem_bestcine_url();
   FavPullArg *arg;
   pthread_t th;
+  int pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
   if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
   if (strncmp(tok, "bc_", 3)) return;
+  snprintf(chaveSync, sizeof chaveSync, "%s|p%d", tok, pid);
 
   pthread_mutex_lock(&favNuvemTrava);
-  if (favNuvemPullEmVoo || !strcmp(favNuvemTokenSync, tok)) {
+  if (favNuvemPullEmVoo || !strcmp(favNuvemTokenSync, chaveSync)) {
     pthread_mutex_unlock(&favNuvemTrava);
     return;
   }
@@ -1171,7 +1177,7 @@ static void favNuvemPullDisparar(void) {
   nuvem_url_escapar(tok, esc, sizeof esc);
   arg->geracao = ger;
   snprintf(arg->tok, sizeof arg->tok, "%s", tok);
-  snprintf(arg->url, sizeof arg->url, "%s/api/app/tv-favorites?token=%s", base, esc);
+  snprintf(arg->url, sizeof arg->url, "%s/api/app/tv-favorites?token=%s&profile_id=%d", base, esc, pid);
   if (pthread_create(&th, NULL, favNuvemPullFio, arg) == 0) pthread_detach(th);
   else {
     pthread_mutex_lock(&favNuvemTrava);
@@ -1198,8 +1204,13 @@ static void favNuvemDrenar(void) {
   if (!pronto) return;
 
   if (!favLido) favLer();
-  int jaSincronizado = sessao_bc_token_copiar(tok, sizeof tok) && !strcmp(favNuvemTokenSync, tok);
-  if (tok[0]) snprintf(favNuvemTokenSync, sizeof favNuvemTokenSync, "%s", tok);
+  int pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
+  char chaveSync[112] = "";
+  int temTok = sessao_bc_token_copiar(tok, sizeof tok);
+  if (temTok && tok[0]) snprintf(chaveSync, sizeof chaveSync, "%s|p%d", tok, pid);
+  int jaSincronizado = temTok && chaveSync[0] && !strcmp(favNuvemTokenSync, chaveSync);
+  if (chaveSync[0]) snprintf(favNuvemTokenSync, sizeof favNuvemTokenSync, "%s", chaveSync);
 
   if (!hasRemote) {
     if (nFav > 0) favNuvemPushDisparar("merge");
@@ -1248,7 +1259,7 @@ static int recNuvemPullEmVoo = 0;
 static int recNuvemPronto = 0;
 static int recNuvemHasRemote = 0;
 static Uint32 recNuvemUltSyncMs = 0;
-static char recNuvemTokenSync[96];
+static char recNuvemTokenSync[112];
 static char recNuvemRem[G_MAX_REC_CANAIS][128];
 static int recNuvemRemN = 0;
 
@@ -1332,8 +1343,11 @@ static void recNuvemPushDisparar(const char *modo, const char *chaveUnica) {
   if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
   if (strncmp(tok, "bc_", 3)) return;
 
+  int pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
   jsw_iniciar(&w);
   jsw_obj_ini(&w);
+  jsw_ci(&w, "profile_id", pid);
   jsw_cs(&w, "mode", (modo && modo[0]) ? modo : "prepend");
   jsw_chave(&w, "recents");
   jsw_arr_ini(&w);
@@ -1399,16 +1413,19 @@ static void *recNuvemPullFio(void *u) {
 }
 
 static void recNuvemPullDisparar(void) {
-  char tok[96], esc[200];
+  char tok[96], esc[200], chaveSync[112];
   const char *base = nuvem_bestcine_url();
   FavPullArg *arg;
   pthread_t th;
   Uint32 agora = SDL_GetTicks();
+  int pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
   if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
   if (strncmp(tok, "bc_", 3)) return;
+  snprintf(chaveSync, sizeof chaveSync, "%s|p%d", tok, pid);
 
   pthread_mutex_lock(&recNuvemTrava);
-  int mesmoToken = !strcmp(recNuvemTokenSync, tok);
+  int mesmoToken = !strcmp(recNuvemTokenSync, chaveSync);
   if (recNuvemPullEmVoo || (mesmoToken && recNuvemUltSyncMs != 0 && (agora - recNuvemUltSyncMs) < REC_NUVEM_COOLDOWN_MS)) {
     pthread_mutex_unlock(&recNuvemTrava);
     return;
@@ -1427,7 +1444,7 @@ static void recNuvemPullDisparar(void) {
   nuvem_url_escapar(tok, esc, sizeof esc);
   arg->geracao = ger;
   snprintf(arg->tok, sizeof arg->tok, "%s", tok);
-  snprintf(arg->url, sizeof arg->url, "%s/api/app/tv-recents?token=%s", base, esc);
+  snprintf(arg->url, sizeof arg->url, "%s/api/app/tv-recents?token=%s&profile_id=%d", base, esc, pid);
   if (pthread_create(&th, NULL, recNuvemPullFio, arg) == 0) pthread_detach(th);
   else {
     pthread_mutex_lock(&recNuvemTrava);
@@ -1455,8 +1472,13 @@ static void recNuvemDrenar(void) {
   if (!pronto) return;
 
   if (!recCanaisLido) recCanaisLer();
-  int jaSincronizado = sessao_bc_token_copiar(tok, sizeof tok) && !strcmp(recNuvemTokenSync, tok);
-  if (tok[0]) snprintf(recNuvemTokenSync, sizeof recNuvemTokenSync, "%s", tok);
+  int pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
+  char chaveSync[112] = "";
+  int temTok = sessao_bc_token_copiar(tok, sizeof tok);
+  if (temTok && tok[0]) snprintf(chaveSync, sizeof chaveSync, "%s|p%d", tok, pid);
+  int jaSincronizado = temTok && chaveSync[0] && !strcmp(recNuvemTokenSync, chaveSync);
+  if (chaveSync[0]) snprintf(recNuvemTokenSync, sizeof recNuvemTokenSync, "%s", chaveSync);
 
   if (!hasRemote) {
     if (nRecCanais > 0) recNuvemPushDisparar("merge", NULL);

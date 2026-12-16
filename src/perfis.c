@@ -19,6 +19,18 @@ void arteesc_definir_perfil(int perfil);
 // Mesma razao: ajustes.h puxa SDL. O ajuste "Usar os addons do perfil
 // principal" (Ajustes > Conta), ver perfis_ativo_addons.
 int ajustes_addons_do_principal(void);
+// Sync Nativo BestCine: sincroniza Controle Parental + faixa etaria de perfis
+// secundarios recebidos de sync_pull_profiles (weak para tests/perfilsel.sh).
+#if defined(__APPLE__) && (defined(__GNUC__) || defined(__clang__))
+extern int perfil_infantil_definir(int idx, int ligado) __attribute__((weak_import));
+extern int perfil_idade_definir(int idx, int idadeMax) __attribute__((weak_import));
+#elif defined(__GNUC__) || defined(__clang__)
+extern int perfil_infantil_definir(int idx, int ligado) __attribute__((weak));
+extern int perfil_idade_definir(int idx, int idadeMax) __attribute__((weak));
+#else
+int perfil_infantil_definir(int idx, int ligado);
+int perfil_idade_definir(int idx, int idadeMax);
+#endif
 #include "js.h"
 #include "jsw.h"
 #include <stdio.h>
@@ -96,6 +108,7 @@ static int gravado;        // 1 quando perfil.txt existia no arranque
 extern int sessao_identidade_local_copiar(char *, size_t, char *, size_t) __attribute__((weak_import));
 extern void sessao_token_recusado(const char *) __attribute__((weak_import));
 extern int sessao_bc_ativa(void) __attribute__((weak_import));
+extern const char *sessao_bc_avatar(void) __attribute__((weak_import));
 extern int sessao_nuvio_ativa(void) __attribute__((weak_import));
 extern int nuvem_supabase_pronta(void) __attribute__((weak_import));
 extern const char *nuvem_ultimo_erro(void) __attribute__((weak_import));
@@ -105,6 +118,7 @@ extern void admin_sha256_hex(const unsigned char *, unsigned long, char *) __att
 #pragma weak sessao_identidade_local_copiar
 #pragma weak sessao_token_recusado
 #pragma weak sessao_bc_ativa
+#pragma weak sessao_bc_avatar
 #pragma weak sessao_nuvio_ativa
 #pragma weak nuvem_supabase_pronta
 #pragma weak nuvem_ultimo_erro
@@ -353,6 +367,12 @@ static int puxarPerfis(PedidoPerfis *pedido) {
           // perfil que nunca escolheu avatar nenhum.
           printf("[perfis] avatar \"%s\" nao esta no catalogo\n", aid);
       }
+      if (!recebida[recebidos].avatarUrl[0] && (int)idx == 1) {
+        const char *bcAv = sessao_bc_avatar ? sessao_bc_avatar() : NULL;
+        if (bcAv && bcAv[0]) {
+          snprintf(recebida[recebidos].avatarUrl, sizeof recebida[recebidos].avatarUrl, "%s", bcAv);
+        }
+      }
       js_texto(p, f, "profile_background_url", recebida[recebidos].fundoUrl,
                sizeof recebida[recebidos].fundoUrl);
       if (!js_texto(p, f, "avatar_color_hex", recebida[recebidos].corHex, sizeof recebida[recebidos].corHex))
@@ -377,6 +397,19 @@ static int puxarPerfis(PedidoPerfis *pedido) {
           ? (strcmp(b, "true") == 0)
           : (js_bruto(p, f, "uses_primary_plugins", b, sizeof b)
              ? (strcmp(b, "true") == 0) : 0); }
+      { char bp[16];
+        if (js_bruto(p, f, "parental_control_enabled", bp, sizeof bp)) {
+          int pAtivo = ((int)idx > 1) && (strcmp(bp, "true") == 0);
+          int pIdade = pAtivo ? (int)js_num(p, f, "parental_max_age", 12) : 18;
+          if (pAtivo) {
+            if (pIdade < 0) pIdade = 0;
+            if (pIdade > 16) pIdade = 16;
+            if (perfil_infantil_definir) perfil_infantil_definir((int)idx, 1);
+            if (perfil_idade_definir) perfil_idade_definir((int)idx, pIdade);
+          } else {
+            if (perfil_infantil_definir) perfil_infantil_definir((int)idx, 0);
+          }
+        } }
       recebidos++;
     }
     if (recebidos > 0) { memcpy(tmp, recebida, sizeof tmp); novos = recebidos; }

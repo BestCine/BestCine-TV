@@ -211,6 +211,92 @@ static int bcExtrairEpgBarra(const char *desc, time_t agoraUtc,
   return 1;
 }
 
+static int      *bcCatOrd = NULL;
+static int       bcCatOrdCap = 0;
+static int      *bcTodosOrd = NULL;
+static int      *bcCatCanOrd = NULL;
+static int       bcCanOrdCap = 0;
+static unsigned  bcOrdRev = 0xFFFFFFFFu;
+static int       bcOrdCatsN = -1;
+static int       bcOrdCanaisN = -1;
+
+static int bcCmpStrIcase(const char *a, const char *b) {
+  if (!a) a = "";
+  if (!b) b = "";
+  while (*a && *b) {
+    unsigned char ca = (unsigned char)*a++;
+    unsigned char cb = (unsigned char)*b++;
+    if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb - 'A' + 'a');
+    if (ca != cb) return (int)ca - (int)cb;
+  }
+  return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static int bcCmpCatIdx(const void *pa, const void *pb) {
+  int ia = *(const int *)pa;
+  int ib = *(const int *)pb;
+  int r = bcCmpStrIcase(cats[ia].nome, cats[ib].nome);
+  return r != 0 ? r : (ia - ib);
+}
+
+static int bcCmpCanalIdx(const void *pa, const void *pb) {
+  int ia = *(const int *)pa;
+  int ib = *(const int *)pb;
+  int r = bcCmpStrIcase(canais[ia].nome, canais[ib].nome);
+  return r != 0 ? r : (ia - ib);
+}
+
+static void bcGarantirOrdenacao(void) {
+  if (bcOrdRev == canaisRevisao && bcOrdCatsN == nCats && bcOrdCanaisN == nCanais) return;
+  bcOrdRev = canaisRevisao;
+  bcOrdCatsN = nCats;
+  bcOrdCanaisN = nCanais;
+
+  if (nCats > 0) {
+    if (nCats > bcCatOrdCap) {
+      int *p = (int *)realloc(bcCatOrd, sizeof(int) * (size_t)nCats);
+      if (p) { bcCatOrd = p; bcCatOrdCap = nCats; }
+    }
+    if (bcCatOrd && bcCatOrdCap >= nCats) {
+      for (int i = 0; i < nCats; i++) bcCatOrd[i] = i;
+      qsort(bcCatOrd, (size_t)nCats, sizeof(int), bcCmpCatIdx);
+    }
+  }
+
+  if (nCanais > 0) {
+    if (nCanais > bcCanOrdCap) {
+      int *p1 = (int *)realloc(bcTodosOrd, sizeof(int) * (size_t)nCanais);
+      int *p2 = (int *)realloc(bcCatCanOrd, sizeof(int) * (size_t)nCanais);
+      if (p1) bcTodosOrd = p1;
+      if (p2) bcCatCanOrd = p2;
+      if (p1 && p2) bcCanOrdCap = nCanais;
+    }
+    if (bcTodosOrd && bcCanOrdCap >= nCanais) {
+      for (int i = 0; i < nCanais; i++) bcTodosOrd[i] = i;
+      qsort(bcTodosOrd, (size_t)nCanais, sizeof(int), bcCmpCanalIdx);
+    }
+    if (bcCatCanOrd && bcCanOrdCap >= nCanais) {
+      for (int i = 0; i < nCanais; i++) bcCatCanOrd[i] = i;
+      for (int k = 0; k < nCats; k++) {
+        int ini = catIni[k];
+        int cnt = catN[k];
+        if (ini >= 0 && cnt > 1 && ini + cnt <= nCanais) {
+          qsort(bcCatCanOrd + ini, (size_t)cnt, sizeof(int), bcCmpCanalIdx);
+        }
+      }
+    }
+  }
+}
+
+static int bcCatIndiceReal(int uiCatIdx) {
+  int pos = uiCatIdx - BC_CAT_BASE;
+  if (pos < 0 || pos >= nCats) return -1;
+  bcGarantirOrdenacao();
+  if (bcCatOrd && bcCatOrdCap >= nCats) return bcCatOrd[pos];
+  return pos;
+}
+
 static int bcTotalCats(void) { return BC_CAT_BASE + nCats; }
 
 static int bcCatContagem(int idx) {
@@ -221,7 +307,10 @@ static int bcCatContagem(int idx) {
     bcJogosAtualizarDisponiveis();
     return bcJogosDispN;
   }
-  if (idx >= BC_CAT_BASE && idx - BC_CAT_BASE < nCats) return catN[idx - BC_CAT_BASE];
+  {
+    int realK = bcCatIndiceReal(idx);
+    if (realK >= 0) return catN[realK];
+  }
   return 0;
 }
 
@@ -230,7 +319,10 @@ static const char *bcCatNome(int idx) {
   if (idx == BC_CAT_FAV) return "\xe2\x98\x85 Favoritos";
   if (idx == BC_CAT_REC) return i18n("Recém assistidos");
   if (idx == BC_CAT_JOGOS) return "Jogos de hoje";
-  if (idx >= BC_CAT_BASE && idx - BC_CAT_BASE < nCats) return cats[idx - BC_CAT_BASE].nome;
+  {
+    int realK = bcCatIndiceReal(idx);
+    if (realK >= 0) return cats[realK].nome;
+  }
   return "";
 }
 
@@ -241,12 +333,23 @@ static int bcListaN(void) {
 
 static GCanal *bcListaCanal(int idx) {
   if (idx < 0 || bcCatSel == BC_CAT_JOGOS) return NULL;
-  if (bcCatSel == BC_CAT_TODOS) return idx < nCanais ? &canais[idx] : NULL;
+  if (bcCatSel == BC_CAT_TODOS) {
+    if (idx >= nCanais) return NULL;
+    bcGarantirOrdenacao();
+    if (bcTodosOrd && bcCanOrdCap >= nCanais) return &canais[bcTodosOrd[idx]];
+    return &canais[idx];
+  }
   if (bcCatSel == BC_CAT_FAV) return idx < nFavOrd ? &canais[favOrd[idx]] : NULL;
   if (bcCatSel == BC_CAT_REC) return idx < nRecOrd ? &canais[recOrd[idx]] : NULL;
-  if (bcCatSel >= BC_CAT_BASE && bcCatSel - BC_CAT_BASE < nCats) {
-    int k = bcCatSel - BC_CAT_BASE;
-    return idx < catN[k] ? &canais[catIni[k] + idx] : NULL;
+  {
+    int realK = bcCatIndiceReal(bcCatSel);
+    if (realK >= 0 && idx < catN[realK]) {
+      int pos = catIni[realK] + idx;
+      if (bcCatCanOrd && bcCanOrdCap >= nCanais && pos >= 0 && pos < nCanais) {
+        return &canais[bcCatCanOrd[pos]];
+      }
+      return &canais[pos];
+    }
   }
   return NULL;
 }

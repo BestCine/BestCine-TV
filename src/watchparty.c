@@ -10,9 +10,22 @@
 #include "js.h"
 #include "jsw.h"
 #include "nuvem.h"
+#include "perfis.h"
 #include "rede.h"
 #include "sessao.h"
 #include "streams.h"
+
+#if defined(__APPLE__) && (defined(__GNUC__) || defined(__clang__))
+extern int perfis_ativo(void) __attribute__((weak_import));
+extern const ContaPerfil *perfis_item_ativo(void) __attribute__((weak_import));
+extern int perfil_infantil_ativo(void) __attribute__((weak_import));
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma weak perfis_ativo
+#pragma weak perfis_item_ativo
+extern int perfil_infantil_ativo(void) __attribute__((weak));
+#else
+int perfil_infantil_ativo(void);
+#endif
 
 #include <ctype.h>
 #include <math.h>
@@ -404,8 +417,13 @@ int wp_parse_snapshot_json(const char *json, WpEstado *st, char *errOut, size_t 
   if (pbObj) parsePlaybackObj(pbObj, &st->playback);
 
   {
+    /* Le o "member_id" no nivel raiz do JSON (ignorando "party.playback.member_id") */
     char mid[64] = {0};
-    if (js_texto(json, fim, "member_id", mid, sizeof mid) && mid[0]) {
+    if (partyObj && partyObj > json && js_texto(json, partyObj, "member_id", mid, sizeof mid) && mid[0]) {
+      copiarSeg(st->memberId, sizeof st->memberId, mid);
+    } else if (pfim && pfim < fim && js_texto(pfim, fim, "member_id", mid, sizeof mid) && mid[0]) {
+      copiarSeg(st->memberId, sizeof st->memberId, mid);
+    } else if (js_texto(json, fim, "member_id", mid, sizeof mid) && mid[0]) {
       copiarSeg(st->memberId, sizeof st->memberId, mid);
     }
   }
@@ -1043,8 +1061,19 @@ void wp_atualizar(unsigned agoraMs) {
       if (st == DWS_ABERTO) {
         char *msg;
         if (!gEst.conectado) {
+          char mkey[192] = {0};
+          Jsw sw;
           gEst.conectado = 1;
           gWsBackoffMs = WP_WS_RETRY_INIT_MS;
+          wp_media_key(&gEst.media, mkey, sizeof mkey);
+          jsw_iniciar(&sw);
+          jsw_obj_ini(&sw);
+          jsw_cs(&sw, "member_id", gEst.memberId);
+          jsw_cs(&sw, "status", "ready");
+          if (mkey[0]) jsw_cs(&sw, "media_key", mkey);
+          jsw_obj_fim(&sw);
+          if (jsw_texto_final(&sw)) enviarWsJsonLocked("status", jsw_texto_final(&sw));
+          jsw_livre(&sw);
           if (!gEst.ehHost && !gEst.media.isLiveTv) {
             enviarWsJsonLocked("state_request", "{}");
           }
@@ -1243,9 +1272,28 @@ int wp_obter_publicas(WpPublicRoom *dst, int max) {
 void wp_criar(const WpMedia *media, long long posMs, int paused, int isPublic) {
   Jsw w;
   char nome[64];
+  char nomePerfil[64] = "";
+  const char *avatarUrl = NULL;
+  const char *avatarCor = NULL;
+  int profileIdx = perfis_ativo ? perfis_ativo() : 1;
+  const ContaPerfil *pAtivo = perfis_item_ativo ? perfis_item_ativo() : NULL;
+  int infantil = (profileIdx > 1 && perfil_infantil_ativo && perfil_infantil_ativo()) ? 1 : 0;
   char *body = NULL;
   if (!media || !media->metaId[0]) return;
+  if (profileIdx < 1 || profileIdx > 6) profileIdx = 1;
   wp_sanitizar_nome_publico(sessao_bc_nome(), "BestCine", nome, sizeof nome);
+  if (pAtivo) {
+    if (pAtivo->nome[0]) wp_sanitizar_nome_publico(pAtivo->nome, "", nomePerfil, sizeof nomePerfil);
+    if (pAtivo->corHex[0]) avatarCor = pAtivo->corHex;
+    if (profileIdx > 1) {
+      if (strncmp(pAtivo->avatarUrl, "https://", 8) == 0 || strncmp(pAtivo->avatarUrl, "http://", 7) == 0) {
+        avatarUrl = pAtivo->avatarUrl;
+      }
+    }
+  }
+  if (profileIdx <= 1 && sessao_bc_avatar() && strncmp(sessao_bc_avatar(), "https://", 8) == 0) {
+    avatarUrl = sessao_bc_avatar();
+  }
 
   pthread_mutex_lock(&gTrava);
   garantirDeviceIdLocked();
@@ -1256,9 +1304,11 @@ void wp_criar(const WpMedia *media, long long posMs, int paused, int isPublic) {
   jsw_obj_ini(&w);
   jsw_cs(&w, "device_id", gDeviceId);
   jsw_cs(&w, "display_name", nome);
-  if (sessao_bc_avatar() && strncmp(sessao_bc_avatar(), "https://", 8) == 0) {
-    jsw_cs(&w, "avatar_url", sessao_bc_avatar());
-  }
+  jsw_ci(&w, "profile_index", profileIdx);
+  if (nomePerfil[0]) jsw_cs(&w, "profile_name", nomePerfil);
+  if (avatarUrl) jsw_cs(&w, "avatar_url", avatarUrl);
+  if (avatarCor) jsw_cs(&w, "avatar_color", avatarCor);
+  if (infantil) jsw_cb(&w, "parental_restricted", 1);
   jsw_cb(&w, "is_public", isPublic ? 1 : 0);
   jsw_chave(&w, "media");
   escreverMediaJsw(&w, media);
@@ -1290,6 +1340,12 @@ void wp_criar(const WpMedia *media, long long posMs, int paused, int isPublic) {
 
 void wp_entrar(const char *codigo) {
   char norm[16], nome[64];
+  char nomePerfil[64] = "";
+  const char *avatarUrl = NULL;
+  const char *avatarCor = NULL;
+  int profileIdx = perfis_ativo ? perfis_ativo() : 1;
+  const ContaPerfil *pAtivo = perfis_item_ativo ? perfis_item_ativo() : NULL;
+  int infantil = (profileIdx > 1 && perfil_infantil_ativo && perfil_infantil_ativo()) ? 1 : 0;
   char *body = NULL;
   Jsw w;
   wp_normalizar_codigo(codigo, norm, sizeof norm);
@@ -1300,7 +1356,20 @@ void wp_entrar(const char *codigo) {
     pthread_mutex_unlock(&gTrava);
     return;
   }
+  if (profileIdx < 1 || profileIdx > 6) profileIdx = 1;
   wp_sanitizar_nome_publico(sessao_bc_nome(), "BestCine", nome, sizeof nome);
+  if (pAtivo) {
+    if (pAtivo->nome[0]) wp_sanitizar_nome_publico(pAtivo->nome, "", nomePerfil, sizeof nomePerfil);
+    if (pAtivo->corHex[0]) avatarCor = pAtivo->corHex;
+    if (profileIdx > 1) {
+      if (strncmp(pAtivo->avatarUrl, "https://", 8) == 0 || strncmp(pAtivo->avatarUrl, "http://", 7) == 0) {
+        avatarUrl = pAtivo->avatarUrl;
+      }
+    }
+  }
+  if (profileIdx <= 1 && sessao_bc_avatar() && strncmp(sessao_bc_avatar(), "https://", 8) == 0) {
+    avatarUrl = sessao_bc_avatar();
+  }
 
   pthread_mutex_lock(&gTrava);
   garantirDeviceIdLocked();
@@ -1311,9 +1380,11 @@ void wp_entrar(const char *codigo) {
   jsw_cs(&w, "code", norm);
   jsw_cs(&w, "device_id", gDeviceId);
   jsw_cs(&w, "display_name", nome);
-  if (sessao_bc_avatar() && strncmp(sessao_bc_avatar(), "https://", 8) == 0) {
-    jsw_cs(&w, "avatar_url", sessao_bc_avatar());
-  }
+  jsw_ci(&w, "profile_index", profileIdx);
+  if (nomePerfil[0]) jsw_cs(&w, "profile_name", nomePerfil);
+  if (avatarUrl) jsw_cs(&w, "avatar_url", avatarUrl);
+  if (avatarCor) jsw_cs(&w, "avatar_color", avatarCor);
+  if (infantil) jsw_cb(&w, "parental_restricted", 1);
   jsw_obj_fim(&w);
   if (jsw_texto_final(&w)) body = strdup(jsw_texto_final(&w));
   jsw_livre(&w);

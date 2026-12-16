@@ -1,17 +1,27 @@
-## 📺 BestCine TV v1.1.28 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.29 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.28)
-- **Aba `Party` (Sessão em Grupo) mais fluida e sem piscadas nas Smart TVs:**
-  - Corrigida a alternância visual do estado vazio durante atualizações automáticas: o texto *Carregando salas públicas...* agora aparece apenas na carga inicial, e as atualizações em segundo plano ocorrem de forma 100% silenciosa sem alterar o botão *Atualizar* nem piscar o card.
-  - **Atualização automática mais econômica:** intervalo de atualização silenciosa ajustado para **45 segundos** apenas enquanto a tela `Party` está aberta (com limite automático após ~10 minutos sem interação, mantendo o botão *Atualizar* disponível no controle remoto).
-  - **Visual refinado no estado vazio:** card redesenhado com ícone circular em destaque e instruções mais claras para criar ou entrar em salas públicas e privadas.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.29)
+- **Sincronização Nativa pela Conta BestCine:**
+  - Sincronização automática de perfis, *Continuar assistindo*, *Assistidos*, *Biblioteca*, *Coleções* e *Canais Favoritos/Recentes* diretamente pela conta BestCine, integrada ao PC, celular e portal da conta.
+- **Perfis, Avatar Google e Modo Infantil Sincronizados:**
+  - O **Perfil Principal** na Smart TV agora exibe o avatar da conta Google.
+  - Perfis com **Modo Infantil / Controle Parental** configurados no PC, celular ou site chegam já prontos na Smart TV com classificação etária máxima e restrições de conteúdo aplicadas automaticamente.
+  - Canais favoritos e recém-assistidos de TV ao vivo passam a ser separados por perfil e sincronizados na nuvem.
+- **Ordem de Canais Alinhada:**
+  - Categorias e canais de TV ao vivo ordenados alfabeticamente (A–Z) de forma idêntica ao BestCine no Windows e Android.
+- **Watch Party — Conexão, Chat e Multi-Perfil:**
+  - Corrigido o status *"Reconectando..."* / *"Offline"*, falha de TLS e inversão de balões de mensagem no chat da sala.
+  - Adicionado suporte completo a **Espaço**, maiúsculas e sinais no teclado do chat da TV, corrigida a remoção de espaços ao enviar mensagens pelo recurso *"Digitar pelo celular"* e atualizado o cabeçalho do teclado remoto para **BESTCINE TV**.
+  - Suporte a **Watch Party Multi-Perfil** enviando o perfil ativo da TV (com proteção contra entrada em salas públicas para perfis infantis).
+- **Descoberta em Português (PT-BR):**
+  - Corrigida a priorização do idioma português na listagem de episódios e metadados.
 - **Persistência de login após atualizações:**
-  - Mantida a persistência das sessões de **Trakt**, **Simkl** e **Conta Nuvio** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
+  - Mantida a persistência das sessões da conta **BestCine**, **Trakt** e **Simkl** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 
 ### 📦 Como instalar
 - **LG webOS (Homebrew Channel):** adicione `https://github.com/BestCine/BestCine-TV/releases/latest/download/repo.json` ou instale o `.ipk` abaixo *(use a versão `highcache` apenas em TVs com 2 GB+ de RAM)*.

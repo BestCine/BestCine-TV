@@ -1071,7 +1071,7 @@ static const char *V_CW[]        = { "Card", "Largo", "P\xc3\xb4ster" };
 // tests/simkl_cw.sh confere rotulo por indice. O rotulo era "Ambas"
 // (ambas o que? #312); agora "Todas as fontes": o Simkl so entra com vinculo
 // feito, e a ajuda da linha diz a regra inteira. O valor gravado nao mudou.
-static const char *V_CW_FONTE[]  = { "Todas as fontes", "Conta Nuvio", "Trakt", "Simkl" };
+static const char *V_CW_FONTE[]  = { "Todas as fontes", "Conta BestCine", "Trakt", "Simkl" };
 // `continueWatchingSortMode`, normalizado em normalizeContinueWatchingSortMode.
 static const char *V_CW_ORDEM[]  = { "Padrão", "Estilo streaming", "Separar futuros" };
 // Itens por fileira da Home (#163). O INDICE e o que fica gravado; o numero de
@@ -1725,7 +1725,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Continuar na escolha de perfil",  V_LIGA, 2),             // local: psContinuarLocal
   ESC("DTS convertido em",               V_DTS_SAIDA, N_DTS_SAIDA), // local: dtsSaidaLocal (.tpk: dtsTpkLocal)
   ESC("Dolby Vision em MKV (experimental)", V_LIGA, 2),          // local: dvMkvLocal
-  ESC("Enviar histórico para a conta Nuvio", V_LIGA, 2),          // por perfil: histContaLocal
+  ESC("Enviar histórico para a conta BestCine", V_LIGA, 2),          // por perfil: histContaLocal
   ESC("Recursos sociais",                V_LIGA, 2),             // por perfil: socialLocal
   ACAO("Ordem dos add-ons"),                                   // fonteregra.c (local)
   ESC("Usar a ordem",                    V_FONTE_ORDEM_USO, 3), // por perfil: fonteOrdemUsoLocal
@@ -1907,7 +1907,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Épicos & Maratonas (+2h30)", V_LIGA, 2),
   ESC("Filmes & Séries • Lançamentos", V_LIGA, 2),
   ESC("Selos nativos nos pôsteres", V_LIGA, 2),
-  ACAO("Conta Nuvio"),
+  ACAO("Sincronização BestCine"),
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -7534,16 +7534,9 @@ static const char *textoLeitura(int op) {
     }
   }
   if (op == AJ_NUVIO_CONTA) {
-    if (!sessao_nuvio_disponivel()) return i18n("indisponível nesta versão");
-    if (sessao_nuvio_ativa()) return i18n("Sair da conta");
-    switch (sessao_nuvio_estado()) {
-      case NV_NUVIO_LIGADO:     return i18n("Sair da conta");
-      case NV_NUVIO_PEDINDO:    return i18n("preparando…");
-      case NV_NUVIO_AGUARDANDO: return i18n("aguardando");
-      case NV_NUVIO_TROCANDO:   return i18n("conectando…");
-      case NV_NUVIO_ERRO:       return i18n("falhou");
-      default:                  return i18n("conectar");
-    }
+    if (!sessao_nuvio_disponivel()) return i18n("indisponível");
+    if (sessao_nuvio_ativa()) return i18n("Ativa • Sincronizar");
+    return i18n("entre na conta");
   }
   if (op == AJ_TRAKT) {
     if (traktauth_aguardando()) return traktauth_erro();
@@ -8362,7 +8355,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_SYNC: return "Estado da última sincronização com o BestCine. Pressione OK para atualizar os catálogos agora.";
     case AJ_ADDONS: return "Abre a lista de addons da sua conta, para ligar e desligar cada um nesta TV.";
     case AJ_PLUGINS: return "Extensões em JavaScript dos repositórios de plugins, como mais uma fonte na lista, ao lado dos add-ons. Os repositórios vêm da sua conta. Desligado por padrão.";
-    case AJ_NUVIO_CONTA: return "Conecta sua Conta Nuvio para sincronizar Continuar assistindo, Assistidos, Biblioteca, Coleções e receber addons externos (catálogos, legendas e metadados; streams bloqueados).";
+    case AJ_NUVIO_CONTA: return "Sincronização nativa da Conta BestCine: mantém Continuar assistindo, Assistidos, Biblioteca, Perfis, Coleções e addons configurados em dia entre PC, celular e TV.";
     case AJ_TRAKT: return "Conecta a sua conta do Trakt para marcar o que assistiu e usar a sua lista.";
     case AJ_SIMKL: return "Conecta a sua conta do Simkl, uma alternativa ao Trakt para acompanhar séries.";
     case AJ_DISCORD: return "Mostra no seu perfil do Discord o que você está assistindo, com o cartaz e o tempo. Só sai alguma coisa enquanto um vídeo toca neste perfil.";
@@ -8536,8 +8529,8 @@ static const char *efeitoOpcao(int op) {
       return "Escolhe de onde vem a Biblioteca e para onde o + também publica. A lista desta TV recebe o título em todos os casos.";
     case AJ_NUVIO_CONTA:
       return sessao_nuvio_ativa()
-        ? i18n("Conta Nuvio conectada (perfis, histórico, biblioteca e addons externos; streams bloqueados). Pressione OK para desconectar.")
-        : i18n("Conecta sua Conta Nuvio para sincronizar perfis, histórico, biblioteca e addons externos entre PC, celular e TV.");
+        ? i18n("Sincronização BestCine ativa automaticamente na sua conta. Pressione OK para sincronizar agora.")
+        : i18n("Entre na sua Conta BestCine para sincronizar perfis, histórico, biblioteca e addons entre PC, celular e TV.");
     case AJ_TRAKT: case AJ_SIMKL:
       return (op == AJ_TRAKT ? traktauth_estado() == TRA_LIGADO : simklauth_estado() == SMK_LIGADO)
         ? "conectado — OK desconecta"
@@ -10371,12 +10364,8 @@ static void eventoTela(const SDL_Event *e) {
     if (debTesteServico(focoOp) >= 0) { adTesteIniciar(debTesteServico(focoOp)); return; }
     if (focoOp == AJ_NUVIO_CONTA) {
       if (sessao_nuvio_ativa()) {
-        sessao_nuvio_desconectar();
-        perfis_esquecer();
-        perfis_bc_garantir_padrao(sessao_bc_nome(), sessao_bc_avatar());
         sync_iniciar();
       }
-      else sessao_nuvio_comecar();
       return;
     }
     if (focoOp == AJ_TRAKT) {

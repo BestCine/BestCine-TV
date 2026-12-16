@@ -885,7 +885,9 @@ static void pnAbrirTecladoChat(void) {
   pnTecladoModo = WPP_TEC_CHAT;
   teclado_contexto("CHAT DA SESSÃO");
   teclado_abrir_com("Enviar mensagem", "Digite sua mensagem para os participantes",
-                    180, NULL, "");
+                    180,
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !?.,:-_()/@#$%&*+='\"",
+                    "");
   teclado_aceitar_utf8(1);
 }
 

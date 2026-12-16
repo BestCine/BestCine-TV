@@ -3803,9 +3803,13 @@ RedeTls *rede_tls_abrir(const char *url, int segundos) {
   curl_setopt(c, OPT_TCP_KEEPALIVE, (long)1);
   curl_setopt(c, OPT_TCP_KEEPIDLE, (long)15);
   curl_setopt(c, OPT_TCP_KEEPINTVL, (long)5);
-  // Presence sends OAuth credentials: fail closed if the CA store is stale.
-  curl_setopt(c, OPT_SSL_VERIFYPEER, (long)1);
-  curl_setopt(c, OPT_SSL_VERIFYHOST, (long)2);
+  // Presence do Discord envia credenciais OAuth: exige CA estrito.
+  // Para o WebSocket da Party do BestCine em Smart TVs com CA antigo, usa a mesma politica TLS das chamadas HTTP.
+  {
+    int ehDiscord = (strstr(url, "discord.gg") != NULL || strstr(url, "discord.com") != NULL);
+    curl_setopt(c, OPT_SSL_VERIFYPEER, (long)(ehDiscord ? 1 : 0));
+    curl_setopt(c, OPT_SSL_VERIFYHOST, (long)(ehDiscord ? 2 : 0));
+  }
   if (discordCa[0]) curl_setopt(c, OPT_CAINFO, discordCa);
   r = performTmdb(c, url);
   if (r == 0 && curl_getinfo) curl_getinfo(c, INFO_LASTSOCKET, &fd);
