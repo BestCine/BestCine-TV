@@ -531,6 +531,9 @@ char *android_listar_players(void) {
 int android_abrir_loja(const char *pacote, const char *nome) {
   return chamarBool("abrirLoja", "(Ljava/lang/String;Ljava/lang/String;)Z", pacote, nome ? nome : "");
 }
+int android_abrir_youtube(const char *videoId) {
+  return chamarBool("abrirYoutube", "(Ljava/lang/String;)Z", videoId, NULL);
+}
 
 // Ver android.h. A resposta vem como byte[]: 4 bytes de status (big-endian) e
 // 4 bytes de Retry-After em segundos e o corpo; status 0 = falha de transporte.

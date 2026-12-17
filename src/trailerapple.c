@@ -26,6 +26,9 @@
 #include <time.h>
 #include <sys/stat.h>
 
+extern const char *desc_chave_tmdb(void) __attribute__((weak));
+extern const char *desc_chave_tmdb_reserva(void) __attribute__((weak));
+
 #define TA_MAX 32
 typedef struct {
   char imdb[32];
@@ -149,7 +152,10 @@ static int atributo(const char *linha, const char *nome, char *dst, unsigned tam
 static int montarReduzido(const char *imdb, int teto, char *saida, unsigned tam) {
   char cm[600], cr[600], linha[2048];
   char melhorInf[2048] = "", melhorUri[1024] = "", melhorAudio[128] = "";
-  int melhorW = 0, melhorAvc = 0;
+  char fallbackInf[2048] = "", fallbackUri[1024] = "", fallbackAudio[128] = "";
+  int melhorW = 0, melhorAvc = 0, melhorAac = 0;
+  int fallbackW = 0, fallbackAvc = 0, fallbackAac = 0;
+  int maxW = teto ? (teto >= 1080 ? 1920 : teto >= 720 ? 1280 : 864) : 0;
   FILE *f, *g;
 #ifdef NV_ANDROID
   // ANDROID: "Máxima" vira 1080p. Na TCL Smart TV Pro (Mali-G52) a variante
@@ -157,6 +163,7 @@ static int montarReduzido(const char *imdb, int teto, char *saida, unsigned tam)
   // fundo (log de 30/09: clr=19535 ms). O trailer toca atras do texto da
   // pagina; 1080p ja enche a tela.
   if (!teto || teto > 1080) teto = 1080;
+  maxW = teto >= 1080 ? 1920 : teto >= 720 ? 1280 : 864;
 #endif
   caminhoMaster(imdb, cm, sizeof cm, ".m3u8");
   caminhoMaster(imdb, cr, sizeof cr, "-play.m3u8");
@@ -164,7 +171,7 @@ static int montarReduzido(const char *imdb, int teto, char *saida, unsigned tam)
   // Passo 1: escolher a variante.
   while (fgets(linha, sizeof linha, f)) {
     char res[32], cod[128], aud[128], uri[1024];
-    int w = 0, avc;
+    int w = 0, avc, aac;
     if (strncmp(linha, "#EXT-X-STREAM-INF:", 18)) continue;
     atributo(linha, "RESOLUTION", res, sizeof res);
     atributo(linha, "CODECS", cod, sizeof cod);
@@ -172,17 +179,33 @@ static int montarReduzido(const char *imdb, int teto, char *saida, unsigned tam)
     w = atoi(res);
     if (w <= 0) continue;
     if (strstr(cod, "dvh1") || strstr(cod, "dvhe")) continue;
-    if (teto && w > (teto >= 1080 ? 1920 : teto >= 720 ? 1280 : 864)) continue;
     avc = strstr(cod, "avc1") != NULL;
+    aac = strstr(cod, "mp4a") != NULL;
     if (!fgets(uri, sizeof uri, f)) break;
     uri[strcspn(uri, "\r\n")] = 0;
     if (uri[0] == '#' || strncmp(uri, "http", 4)) continue;
-    if (w > melhorW || (w == melhorW && avc && !melhorAvc)) {
-      melhorW = w; melhorAvc = avc;
+    // Guarda a menor variante valida como reserva se todas ultrapassarem o teto.
+    if (!fallbackW || w < fallbackW ||
+        (w == fallbackW && ((avc && !fallbackAvc) || (avc == fallbackAvc && aac && !fallbackAac)))) {
+      fallbackW = w; fallbackAvc = avc; fallbackAac = aac;
+      snprintf(fallbackInf, sizeof fallbackInf, "%s", linha);
+      snprintf(fallbackUri, sizeof fallbackUri, "%s", uri);
+      snprintf(fallbackAudio, sizeof fallbackAudio, "%s", aud);
+    }
+    if (maxW && w > maxW) continue;
+    if (w > melhorW ||
+        (w == melhorW && ((avc && !melhorAvc) || (avc == melhorAvc && aac && !melhorAac)))) {
+      melhorW = w; melhorAvc = avc; melhorAac = aac;
       snprintf(melhorInf, sizeof melhorInf, "%s", linha);
       snprintf(melhorUri, sizeof melhorUri, "%s", uri);
       snprintf(melhorAudio, sizeof melhorAudio, "%s", aud);
     }
+  }
+  if (!melhorW && fallbackW) {
+    melhorW = fallbackW; melhorAvc = fallbackAvc; melhorAac = fallbackAac;
+    snprintf(melhorInf, sizeof melhorInf, "%s", fallbackInf);
+    snprintf(melhorUri, sizeof melhorUri, "%s", fallbackUri);
+    snprintf(melhorAudio, sizeof melhorAudio, "%s", fallbackAudio);
   }
   if (!melhorW) { fclose(f); return 0; }
   // Passo 2: escrever o reduzido com o grupo de audio da variante.
@@ -200,7 +223,8 @@ static int montarReduzido(const char *imdb, int teto, char *saida, unsigned tam)
   fputs(melhorInf, g);
   fprintf(g, "%s\n", melhorUri);
   fclose(g); fclose(f);
-  printf("[trailer] apple %s: variante %dpx %s (teto %d)\n", imdb, melhorW, melhorAvc ? "avc1" : "hvc1", teto);
+  printf("[trailer] apple %s: variante %dpx %s%s (teto %d)\n", imdb, melhorW,
+         melhorAvc ? "avc1" : "hvc1", melhorAac ? "+aac" : "", teto);
   fflush(stdout);
   snprintf(saida, tam, "file://%s", cr);
   return 1;
@@ -500,12 +524,12 @@ int trailerapple_arte(const char *imdb, const char *titulo, int ano, int serie,
 // backgroundVideo primeiro (e o loop que a propria Apple toca atras do titulo
 // e traz o 4K mais vezes), movieClips depois. canvas.shelves NAO: e "mais como
 // este", trailer de OUTRO filme.
-static int hlsDe(const char *id, int serie, char *url, unsigned tam) {
+static int hlsDeComQuery(const char *id, int serie, const char *query, char *url, unsigned tam) {
   char u[1100];
   char *corpo;
   const char *fim, *data, *content, *bg, *assets, *pl;
   int ok = 0;
-  snprintf(u, sizeof u, UTS_HOST "/%s/%s?" UTS_QUERY, serie ? "shows" : "movies", id);
+  snprintf(u, sizeof u, UTS_HOST "/%s/%s?%s", serie ? "shows" : "movies", id, query);
   corpo = rede_baixar_com(u, 12, CABS);
   if (!corpo) return -1;
   fim = corpo + strlen(corpo);
@@ -521,6 +545,60 @@ static int hlsDe(const char *id, int serie, char *url, unsigned tam) {
   }
   free(corpo);
   return ok;
+}
+
+static int hlsDe(const char *id, int serie, char *url, unsigned tam) {
+  int r = hlsDeComQuery(id, serie, UTS_QUERY, url, tam);
+  if (r == 0) {
+    int rBr = hlsDeComQuery(id, serie, UTS_QUERY_BR, url, tam);
+    if (rBr > 0) return rBr;
+  }
+  return r;
+}
+
+// Reserva quando o titulo traduzido (ex.: "Round 6", "A Casa do Dragao") nao
+// bate com o catalogo da Apple TV: consulta o TMDB em en-US para tentar o
+// titulo em ingles e o titulo original na loja US.
+static int resolverTitulosTmdb(const char *imdb, int serie, char *en, size_t nEn,
+                               char *orig, size_t nOrig) {
+  const char *ck = NULL;
+  char url[320], *resp = NULL;
+  if (en && nEn) en[0] = 0;
+  if (orig && nOrig) orig[0] = 0;
+  if (!imdb || !imdb[0]) return 0;
+  if (desc_chave_tmdb) ck = desc_chave_tmdb();
+  if ((!ck || !ck[0]) && desc_chave_tmdb_reserva) ck = desc_chave_tmdb_reserva();
+  if (!ck || !ck[0]) return 0;
+  if (!strncmp(imdb, "tt", 2)) {
+    const char *fim, *arr, *it, *ie;
+    int ehTv = serie;
+    snprintf(url, sizeof url,
+             "https://api.themoviedb.org/3/find/%s?external_source=imdb_id&language=en-US&api_key=%s",
+             imdb, ck);
+    resp = rede_baixar(url, 8);
+    if (!resp) return 0;
+    fim = resp + strlen(resp);
+    arr = js_array(resp, fim, ehTv ? "tv_results" : "movie_results");
+    if (!arr) { ehTv = !ehTv; arr = js_array(resp, fim, ehTv ? "tv_results" : "movie_results"); }
+    it = arr;
+    if (it) {
+      ie = js_fim(it);
+      if (en && nEn) js_texto(it, ie, ehTv ? "name" : "title", en, nEn);
+      if (orig && nOrig) js_texto(it, ie, ehTv ? "original_name" : "original_title", orig, nOrig);
+    }
+    free(resp);
+  } else if (!strncmp(imdb, "tmdb:", 5)) {
+    long tid = atol(imdb + 5);
+    if (tid <= 0) return 0;
+    snprintf(url, sizeof url, "https://api.themoviedb.org/3/%s/%ld?language=en-US&api_key=%s",
+             serie ? "tv" : "movie", tid, ck);
+    resp = rede_baixar(url, 8);
+    if (!resp) return 0;
+    if (en && nEn) js_texto(resp, NULL, serie ? "name" : "title", en, nEn);
+    if (orig && nOrig) js_texto(resp, NULL, serie ? "original_name" : "original_title", orig, nOrig);
+    free(resp);
+  }
+  return (en && en[0]) || (orig && orig[0]);
 }
 
 static void *buscar(void *arg);
@@ -567,6 +645,31 @@ static void *buscar(void *arg) {
     // filme e uma serie com o mesmo nome e ano e caso raro; nao achar o
     // trailer de uma serie da Apple por falta de etiqueta era o caso comum.
     if (r == 0) { serie = !serie; r = buscarId(p->titulo, ano, serie, id, sizeof id, arte, sizeof arte); }
+    // Titulo localizado (ex.: PT-BR) sem casamento exato na Apple TV: tenta o
+    // titulo em ingles e o titulo original resolvidos pelo TMDB.
+    if (r == 0 && p->imdb[0]) {
+      char titEn[200] = "", titOrig[200] = "";
+      char normBase[256], normEn[256] = "", normOrig[256] = "";
+      normalizar(p->titulo, normBase, sizeof normBase);
+      if (resolverTitulosTmdb(p->imdb, p->serie, titEn, sizeof titEn, titOrig, sizeof titOrig)) {
+        if (titEn[0]) {
+          normalizar(titEn, normEn, sizeof normEn);
+          if (normEn[0] && strcmp(normEn, normBase)) {
+            serie = p->serie;
+            r = buscarId(titEn, ano, serie, id, sizeof id, arte, sizeof arte);
+            if (r == 0) { serie = !serie; r = buscarId(titEn, ano, serie, id, sizeof id, arte, sizeof arte); }
+          }
+        }
+        if (r == 0 && titOrig[0]) {
+          normalizar(titOrig, normOrig, sizeof normOrig);
+          if (normOrig[0] && strcmp(normOrig, normBase) && strcmp(normOrig, normEn)) {
+            serie = p->serie;
+            r = buscarId(titOrig, ano, serie, id, sizeof id, arte, sizeof arte);
+            if (r == 0) { serie = !serie; r = buscarId(titOrig, ano, serie, id, sizeof id, arte, sizeof arte); }
+          }
+        }
+      }
+    }
     if (r >= 0) { pthread_mutex_lock(&arteTrava); guardarArte(p->imdb, ano, serie, r > 0 ? arte : ""); pthread_mutex_unlock(&arteTrava); }
     if (r < 0) semResposta = 1;
     else if (r == 1) { r = hlsDe(id, serie, url, sizeof url); if (r < 0) semResposta = 1; }
@@ -682,8 +785,14 @@ const char *trailerapple_url(const char *imdb) {
       e->tocaQual = teto;
       if (!montarReduzido(imdb, teto, e->toca, sizeof e->toca)) e->toca[0] = 0;
     }
+#ifdef NV_ANDROID
+    // No Android/Google TV o ExoPlayer tambem toca o master HTTPS direto da
+    // Apple caso o reduzido em disco nao possa ser montado.
+    r = e->toca[0] ? e->toca : e->url;
+#else
     // Sem reduzido, sem Apple: quem chama cai no IMDb.
     r = e->toca[0] ? e->toca : NULL;
+#endif
 #endif
   }
   destrancar();

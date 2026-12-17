@@ -3132,9 +3132,14 @@ static int lerManifesto(int iAddon, const char *base, Decl *saida, int max,
     if (tipo[0] && id[0]) {
       Decl local, *d;
       int exige = exigeBusca(p, f), guardar = 0;
-      const char *nomeExibir = (baseEhCinemeta(base) && !strcasecmp(nome, "Featured"))
-                                   ? "Destaques"
-                                   : nome;
+      int omitirCinemetaEn = baseEhCinemeta(base) &&
+          (!strcasecmp(id, "year") || !strcasecmp(id, "imdbRating"));
+      const char *nomeExibir = nome;
+      if (baseEhCinemeta(base)) {
+        if (!strcasecmp(nome, "Featured")) nomeExibir = "Destaques";
+        else if (!strcasecmp(nome, "New")) nomeExibir = "Novidades";
+        else if (!strcasecmp(nome, "Popular")) nomeExibir = "Populares";
+      }
       registrarNomeCatalogo(base, tipo, id, nomeExibir);
       registrarExtrasCatalogo(base, tipo, id, p, f);
       if (!ativo) { p = js_prox(f); continue; }
@@ -3145,9 +3150,9 @@ static int lerManifesto(int iAddon, const char *base, Decl *saida, int max,
       if (exige) nSoBuscaVolta++;
       else {
         guardar = (escolhido && e < nEleg) ? escolhido[e] : (n < max);
-        if (n >= max) guardar = 0;
+        if (n >= max || omitirCinemetaEn) guardar = 0;
         e++;
-        total++;
+        if (!omitirCinemetaEn) total++;
       }
       // Fora do vetor: usa um Decl de rascunho so para decidir/registrar a busca.
       d = guardar ? &saida[n] : &local;
@@ -3209,7 +3214,7 @@ static int lerManifesto(int iAddon, const char *base, Decl *saida, int max,
         snprintf(d->nomeAddon, sizeof d->nomeAddon, "%s",
                  an[0] ? an : (addonId[0] ? addonId : "addon")); }
       if (guardar) n++;
-      else if (!exige) foraCotaGuardar(d);
+      else if (!exige && !omitirCinemetaEn) foraCotaGuardar(d);
     }
     p = js_prox(f);
   }

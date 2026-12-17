@@ -52,6 +52,8 @@ int  android_volumes_externos(char *dst, size_t n);
 char *android_listar_apps(void);
 int android_abrir_app(const char *pacote);
 int android_abrir_loja(const char *pacote, const char *nome);
+// Abre um video do YouTube no app nativo do Android TV / Google TV (ou navegador).
+int android_abrir_youtube(const char *videoId);
 // #501: entrega a URL a outro player (ACTION_VIEW, video/*). `pacote` vazio =
 // o sistema escolhe. 1 = abriu.
 int android_abrir_externo(const char *url, const char *titulo, const char *pacote);

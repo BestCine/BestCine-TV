@@ -446,6 +446,9 @@ void trailer_abrir(const char *fonte, GfxRect r, int som, int modoCheia) {
   if (!trailer_js_abrir(fonte, r.x, r.y, r.w, r.h, som, ajustes_trailer_zoom(), NV_REC_URL)) return;
 #else
   if (nova) {
+    // Limpa cabecalhos residuais de streams/Live TV anteriores (Referer, Cookie,
+    // Authorization, User-Agent) para que CDNs de trailer (Apple/IMDb) nao recusem.
+    video_definir_cabecalhos("");
     if (!falso && !video_tocar(fonte)) return;
 #ifdef NV_TPK
     video_tpk_trailer_marcar(1);

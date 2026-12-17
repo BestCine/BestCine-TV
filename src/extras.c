@@ -30,6 +30,9 @@ extern void cat_historico_definir_id(const char *imdb, const char *tipo, int vis
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
+#ifdef NV_ANDROID
+#include "android.h"
+#endif
 #ifdef NUVIO_TRAILER_TEST
 // Costura de teste (tests/notas0.c): a rede sai por macros para que o fio de
 // extras_pedir rode num binario de mesa, sem libcurl e sem conta.
@@ -2287,8 +2290,15 @@ void extras_trailer_abrir(int i) {
 #ifdef NV_VIDAA
   printf("[extras] youtube externo indisponivel no VIDAA\n");
   fflush(stdout);
-#elif defined(__EMSCRIPTEN__) || defined(NV_TPK) || defined(NV_ANDROID)
-  // SAMSUNG (e Android, por ora; TODO Intent ACTION_VIEW): NAO abre mais nada (#136). No wgt o window.open trocava a
+#elif defined(NV_ANDROID)
+  if (android_abrir_youtube(yt)) {
+    printf("[trailer] android: aberto no YouTube externo (%s)\n", url);
+  } else {
+    printf("[trailer] android: falha ao abrir YouTube externo (%s)\n", url);
+  }
+  fflush(stdout);
+#elif defined(__EMSCRIPTEN__) || defined(NV_TPK)
+  // SAMSUNG: NAO abre mais nada (#136). No wgt o window.open trocava a
   // propria pagina do app pelo youtube.com/watch — o video tocava, mas o
   // Voltar nao tinha mais o Nuvio para onde voltar. O trailer da Samsung
   // toca dentro do app (detail.c, SEC_TRAILERS); chegar aqui e defeito de

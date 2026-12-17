@@ -316,8 +316,9 @@ const char *trailerimdb_url(const char *imdb, const char **nome) {
     long mem = 0;
     int k;
     tex_orcamento_info(NULL, &mem, NULL, NULL);
-    // Android fraco: o teto de 720p e duro, 1080p unico nao toca.
-    k = (memlog_android_fraco() ? ptv_trailer_indice_duro : ptv_trailer_indice)(
+    // Prefere a maior definicao ate o teto (720p em Android de pouca RAM),
+    // mas cai na menor disponivel se o titulo so tiver 1080p em vez de falhar.
+    k = ptv_trailer_indice(
         ptv_plataforma(), mem, ajustes_trailer_qualidade(), e->alt, e->n);
     if (k >= 0) {
       r = e->url[k];

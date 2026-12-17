@@ -1,25 +1,17 @@
-## 📺 BestCine TV v1.1.29 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.30 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.29)
-- **Sincronização Nativa pela Conta BestCine:**
-  - Sincronização automática de perfis, *Continuar assistindo*, *Assistidos*, *Biblioteca*, *Coleções* e *Canais Favoritos/Recentes* diretamente pela conta BestCine, integrada ao PC, celular e portal da conta.
-- **Perfis, Avatar Google e Modo Infantil Sincronizados:**
-  - O **Perfil Principal** na Smart TV agora exibe o avatar da conta Google.
-  - Perfis com **Modo Infantil / Controle Parental** configurados no PC, celular ou site chegam já prontos na Smart TV com classificação etária máxima e restrições de conteúdo aplicadas automaticamente.
-  - Canais favoritos e recém-assistidos de TV ao vivo passam a ser separados por perfil e sincronizados na nuvem.
-- **Ordem de Canais Alinhada:**
-  - Categorias e canais de TV ao vivo ordenados alfabeticamente (A–Z) de forma idêntica ao BestCine no Windows e Android.
-- **Watch Party — Conexão, Chat e Multi-Perfil:**
-  - Corrigido o status *"Reconectando..."* / *"Offline"*, falha de TLS e inversão de balões de mensagem no chat da sala.
-  - Adicionado suporte completo a **Espaço**, maiúsculas e sinais no teclado do chat da TV, corrigida a remoção de espaços ao enviar mensagens pelo recurso *"Digitar pelo celular"* e atualizado o cabeçalho do teclado remoto para **BESTCINE TV**.
-  - Suporte a **Watch Party Multi-Perfil** enviando o perfil ativo da TV (com proteção contra entrada em salas públicas para perfis infantis).
-- **Descoberta em Português (PT-BR):**
-  - Corrigida a priorização do idioma português na listagem de episódios e metadados.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.30)
+- **Correção Completa dos Trailers no Android TV / Google TV:**
+  - Limpeza automática de cabeçalhos HTTP residuais antes de reproduzir trailers, evitando falhas após assistir canais de TV ao vivo.
+  - Abertura nativa no aplicativo do YouTube no Android TV / Google TV (`vnd.youtube:` com fallback web) ao selecionar trailers extras ou quando o player interno não encontra ou falha ao reproduzir o stream direto.
+  - Melhorias na busca e compatibilidade de trailers Apple TV e IMDb: fallback de busca pelo título original/inglês via TMDB quando o título em português não retorna resultado, fallback de loja brasileira, priorização de áudio AAC estéreo e suporte a trailers 1080p em aparelhos com menos memória quando não há variante 720p.
+- **Catálogos em Português (PT-BR):**
+  - Removidas as fileiras redundantes em inglês (`New` / `Featured`) da tela inicial (preservando normalmente a busca e os metadados) e tradução dos rótulos internos para português.
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões da conta **BestCine**, **Trakt** e **Simkl** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 

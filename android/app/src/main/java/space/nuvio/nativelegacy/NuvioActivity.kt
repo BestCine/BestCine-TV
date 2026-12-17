@@ -1082,6 +1082,31 @@ class NuvioActivity : SDLActivity() {
         true
     } catch (e: Exception) { false }
 
+    // Abre um trailer do YouTube no app nativo da TV (YouTube/SmartTube) ou navegador.
+    // Pressionar Voltar no controle remoto retorna direto ao BestCine TV.
+    fun abrirYoutube(videoId: String): Boolean {
+        val id = videoId.trim()
+        if (id.isEmpty()) return false
+        return try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$id"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        } catch (_: Exception) {
+            try {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$id"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                true
+            } catch (e2: Exception) {
+                Log.w("nuvio", "[trailer] falha ao abrir YouTube externo: ${e2.message}")
+                false
+            }
+        }
+    }
+
     // A loja (Google Play) na pagina do app; sem pacote, a busca pelo nome.
     fun abrirLoja(pacote: String, nome: String): Boolean {
         val alvo = if (pacote.isNotEmpty()) "market://details?id=$pacote"

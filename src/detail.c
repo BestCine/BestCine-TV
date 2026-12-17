@@ -394,11 +394,13 @@ static int    trailerTentado = 0;
 // proximo degrau uma vez.
 static int    trailerEtapa = 0;
 static Uint32 trailerPrazo = 0;
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
 // 1 = the chain began with the dubbed YouTube trailer: fallback is Apple -> IMDb.
 static int    trailerDublado = 0;
 // 1 = the chain is the fullscreen "Watch trailer": same fallback, reopened fullscreen.
 static int    trailerEtapaCheia = 0;
+// Indice do trailer clicado em tela cheia (para fallback externo no Android).
+static int    trailerEtapaK = 0;
 #endif
 // ESQUERDA no comeco de QUALQUER fileira da pagina (e na coluna 0 da
 // filmografia, e na lista da colecao): o app abre a barra lateral POR CIMA da
@@ -553,14 +555,18 @@ static const char *trailerFonte(int k, int *qual, int cheia) {
 // A URL que a fonte `qual` tem para o titulo agora, ou NULL. E o degrau
 // seguinte do prazo do fundo (detail_atualizar): la a ordem ja foi decidida,
 // so falta saber se aquela fonte tem o que tocar.
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
 static const char *trailerUrlDaFonte(int qual) {
   const CatItem *ci = cat_item(idx);
   switch (qual) {
     case TRF_APPLE: return ci && ci->imdb[0] ? trailerapple_url(ci->imdb) : NULL;
-    case TRF_IMDB:  return ci && ci->imdb[0] && trailerfonte_imdb_tizen() ? trailerimdb_url(ci->imdb, NULL) : NULL;
+    case TRF_IMDB:
+      return ci && ci->imdb[0] && (!trailerfonte_tizen() || trailerfonte_imdb_tizen())
+        ? trailerimdb_url(ci->imdb, NULL) : NULL;
+#ifdef __EMSCRIPTEN__
     case TRF_YOUTUBE:
       return extras_n_trailers() > 0 && extras_trailer_yt(0)[0] ? extras_trailer_yt(0) : NULL;
+#endif
     default: return NULL;
   }
 }
@@ -1587,6 +1593,9 @@ static void abrirInterno(const HomeItem *it) {
   colListaScroll = colListaVel = 0.0f; pedAbrir = -1; ratTemp = 0; ratSinc = 0;
   trailerDesde = 0; trailerTentado = 0; trailerFade = 0.0f;
   trailerEtapa = 0; trailerPrazo = 0;
+#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
+  trailerDublado = 0; trailerEtapaCheia = 0; trailerEtapaK = 0;
+#endif
   trailerSemFonteLogado = 0;
   trailercinema_zerar(&trailerCinema);
   idx = it->indice;
@@ -2692,16 +2701,28 @@ static int acaoEm(int n) {
 // (trailer_evento) e a pagina continua com o mesmo foco.
 static void tocarTrailerCheio(int k) {
   int qual = 0;
+#ifdef NV_ANDROID
+  // Na fileira de Trailers (YouTube/TMDB), se o usuario clicou explicitamente
+  // num card especifico (2o, 3o trailer/teaser), abre aquele video no YouTube
+  // em vez de repetir sempre a fonte 0 da Apple/IMDb.
+  if (k > 0 && k < extras_n_trailers() && extras_trailer_yt(k)[0]) {
+    if (trailer_aberto()) trailer_fechar();
+    trailerEtapa = 0; trailerPrazo = 0;
+    extras_trailer_abrir(k);
+    return;
+  }
+#endif
   const char *u = trailer_suportado() ? trailerFonte(k, &qual, 1) : NULL;
   if (u) {
     GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     trailerEtapa = 0; trailerPrazo = 0;   // tela cheia: so o teclado fecha
     trailer_abrir(u, tela, ajustes_trailer_som(), 1);
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
     // Same deadline/fallback ladder as autoplay (trailerEscada), fullscreen.
     trailerEtapa = qual;
     trailerDublado = qual == TRF_YOUTUBE;
     trailerEtapaCheia = 1;
+    trailerEtapaK = k;
     trailerPrazo = SDL_GetTicks() + NV_TRAILER_PREPARA_MS;
 #endif
   }
@@ -2722,7 +2743,7 @@ static void tocarTrailerCheio(int k) {
 #endif
 }
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
 static void trailerEscada(Uint32 agora, int topo) {
   // O PRAZO. Tocou: o prazo morre (buffering depois de `playing` nao e
   // falha). Nao tocou a tempo, ou o elemento deu erro (trailer_atualizar
@@ -2757,9 +2778,22 @@ static void trailerEscada(Uint32 agora, int topo) {
         trailer_abrir(seg, tela, ajustes_trailer_som(), trailerEtapaCheia);
         trailerEtapa = prox;
         trailerPrazo = agora + NV_TRAILER_PREPARA_MS;
-      } else { trailerEtapa = -1; trailerPrazo = 0; }
+      } else {
+        int eraCheia = trailerEtapaCheia;
+        int kCheia = trailerEtapaK;
+        trailerEtapa = -1; trailerPrazo = 0; trailerEtapaCheia = 0;
+#ifdef NV_ANDROID
+        // Tela cheia pedida pelo usuario: se Apple e IMDb falharem no player
+        // interno do Google TV, entrega o trailer ao YouTube da TV.
+        if (eraCheia && extras_n_trailers() > 0) {
+          extras_trailer_abrir(kCheia < extras_n_trailers() ? kCheia : 0);
+        }
+#else
+        (void)eraCheia; (void)kCheia;
+#endif
+      }
     } else if (!trailer_aberto() && !errou) {
-      trailerEtapa = 0; trailerPrazo = 0;   // fechou por fim ou por navegacao
+      trailerEtapa = 0; trailerPrazo = 0; trailerEtapaCheia = 0;   // fechou por fim ou por navegacao
     }
   }
 }
@@ -3786,17 +3820,18 @@ static void detail_atualizar_(float dt, Uint32 agora) {
         GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
         trailerTentado = 1;
         trailer_abrir(u, tela, ajustes_trailer_som(), 0);
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
         // A etapa e a FONTE aberta (TRF_*), para o prazo saber qual e a
         // proxima na ordem do ajuste (trailerfonte_depois).
         trailerEtapa = qual;
         trailerDublado = qual == TRF_YOUTUBE;
         trailerEtapaCheia = 0;
+        trailerEtapaK = 0;
         trailerPrazo = agora + NV_TRAILER_PREPARA_MS;
 #endif
       }
     }
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
     trailerEscada(agora, topo);
 #endif
     // trailer_mostra_video: no .tpk a arte fica ate o recorte do zoom
