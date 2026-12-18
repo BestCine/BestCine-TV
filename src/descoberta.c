@@ -1883,6 +1883,13 @@ static int bcLerCatalogoTmdb(const char *tipo, const char *id, int pagina,
              prov->tmdbId, prov->monet, pagina);
   }
 
+  if (strstr(url, "with_original_language=") == NULL) {
+    const char *curLang = "&with_original_language=en%7Cpt%7Ces%7Cfr%7Cit%7Cde%7Cja%7Cko";
+    size_t uLen = strlen(url);
+    if (uLen + strlen(curLang) < sizeof url)
+      snprintf(url + uLen, sizeof url - uLen, "%s", curLang);
+  }
+
   char pFiltro[192] = "";
   if (idadeMax < 18) {
     int jaTemGen = (strstr(url, "with_genres=") != NULL);
@@ -1892,6 +1899,11 @@ static int bcLerCatalogoTmdb(const char *tipo, const char *id, int pagina,
       if (uLen + strlen(pFiltro) < sizeof url)
         snprintf(url + uLen, sizeof url - uLen, "%s", pFiltro);
     }
+  } else if (ehSerie && strstr(url, "without_genres=") == NULL) {
+    const char *semRuido = "&without_genres=10767,10763,10764,10766";
+    size_t uLen = strlen(url);
+    if (uLen + strlen(semRuido) < sizeof url)
+      snprintf(url + uLen, sizeof url - uLen, "%s", semRuido);
   }
 
   char *corpo = rede_baixar(url, 8);

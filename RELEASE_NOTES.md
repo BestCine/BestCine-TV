@@ -1,17 +1,17 @@
-## 📺 BestCine TV v1.1.30 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.31 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.30)
-- **Correção Completa dos Trailers no Android TV / Google TV:**
-  - Limpeza automática de cabeçalhos HTTP residuais antes de reproduzir trailers, evitando falhas após assistir canais de TV ao vivo.
-  - Abertura nativa no aplicativo do YouTube no Android TV / Google TV (`vnd.youtube:` com fallback web) ao selecionar trailers extras ou quando o player interno não encontra ou falha ao reproduzir o stream direto.
-  - Melhorias na busca e compatibilidade de trailers Apple TV e IMDb: fallback de busca pelo título original/inglês via TMDB quando o título em português não retorna resultado, fallback de loja brasileira, priorização de áudio AAC estéreo e suporte a trailers 1080p em aparelhos com menos memória quando não há variante 720p.
-- **Catálogos em Português (PT-BR):**
-  - Removidas as fileiras redundantes em inglês (`New` / `Featured`) da tela inicial (preservando normalmente a busca e os metadados) e tradução dos rótulos internos para português.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.31)
+- **Watch Party — Avisos de Sala no Chat:**
+  - Suporte nativo para mensagens de sistema no chat da sala (entrada, saída e remoção de participantes), exibidas de forma centralizada e discreta em pílula visual, sem incrementar o contador de mensagens não lidas e sem duplicar notificações na tela.
+- **Curadoria de Catálogos Estilo Streaming Brasil:**
+  - Padronização dos idiomas e exclusão de programas de ruído (talk shows, noticiários, realities e novelas diárias) nas fileiras de descoberta de filmes e séries.
+- **Controle Parental Reforçado:**
+  - Filtro infantil (`≤ 10 anos`) mais rigoroso na checagem de gêneros sem classificação etária explícita e priorização exclusiva de séries *Kids* e *Família* para perfis até 10 anos, evitando animações adultas.
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões da conta **BestCine**, **Trakt** e **Simkl** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 

@@ -1306,6 +1306,22 @@ void wpui_painel_desenhar(Uint32 agora) {
       float curY = chatBox.y + chatBox.h - 14.0f;
       for (int i = st.nChat - 1; i >= 0; i--) {
         const WpChatMsg *cm = &st.chat[i];
+        if (cm->system) {
+          float maxW = innerW - 44.0f;
+          TxtLinha sl = txt_linha_corta(TXT_G16B, cm->body, 178, 192, 214, 255, maxW - 24.0f);
+          float pillW = (float)sl.w + 24.0f;
+          if (pillW > maxW) pillW = maxW;
+          float pillH = 30.0f;
+          curY -= pillH;
+          if (curY + pillH < chatBox.y) break;
+          GfxRect sr = { chatBox.x + (chatBox.w - pillW) * 0.5f, curY, pillW, pillH };
+          gfx_cor(sr, 0.50f, 0.12f, 0.15f, 0.21f, 0.72f * alfa);
+          gfx_anel(sr, 0.50f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f * alfa);
+          txt_desenhar_alpha(sl, sr.x + (sr.w - (float)sl.w) * 0.5f,
+                             sr.y + (sr.h - (float)sl.h) * 0.5f, alfa);
+          curY -= 8.0f;
+          continue;
+        }
         float bubbleW = innerW - 72.0f;
         float bodyH = txt_bloco_corta(TXT_G18R, cm->body, 240, 244, 252, 0, 0, bubbleW - 24.0f, 24.0f, 0.0f, 5);
         if (bodyH < 24.0f) bodyH = 24.0f;

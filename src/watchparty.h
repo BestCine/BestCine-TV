@@ -57,6 +57,7 @@ typedef struct {
   char      body[416];
   long long sentAtMs;
   int       mine;
+  int       system;
 } WpChatMsg;
 
 typedef struct {

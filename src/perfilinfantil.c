@@ -347,8 +347,7 @@ int perfil_conteudo_permitido(const char *classif, const char *generos,
   };
   static const char *const GEN_SEGURO_KIDS[] = {
     "animacao", "animation", "familia", "family", "infantil", "kids", "crianca",
-    "comedia", "comedy", "aventura", "adventure", "fantasia", "fantasy",
-    "musica", "music", "musical", "documentario", "documentary", NULL
+    "musica", "music", "musical", NULL
   };
   static const char *const TIT_SEGURO_KIDS[] = {
     "disney", "pixar", "barbie", "peppa", "galinha pintadinha", "mundo bita",
@@ -465,16 +464,16 @@ void perfil_tmdb_filtro_url(int ehSerie, int jaTemGeneros, char *dst, size_t cap
   else cert = "16";
 
   if (ehSerie) {
-    // Series TMDB: 80=Crime, 10768=War & Politics, 9648=Mystery, 10766=Soap, 10764=Reality, 10763=News
-    if (lim <= 0)       semGen = "80,10768,9648,10766,10764,10763,18";
-    else if (lim <= 10) semGen = "80,10768,9648,10766,10764,10763";
-    else if (lim <= 12) semGen = "80,10768,10763";
-    else if (lim <= 14) semGen = "10768";
-    else                semGen = "";
+    // Series TMDB: 80=Crime, 10768=War & Politics, 9648=Mystery, 10766=Soap, 10764=Reality, 10763=News, 10767=Talk
+    if (lim <= 0)       semGen = "80,10768,9648,10766,10764,10763,10767,18";
+    else if (lim <= 10) semGen = "80,10768,9648,10766,10764,10763,10767";
+    else if (lim <= 12) semGen = "80,10768,10763,10767,10766,10764";
+    else if (lim <= 14) semGen = "10768,10767,10763,10766,10764";
+    else                semGen = "10767,10763,10766,10764";
 
-    // Para series <= 10 anos, prioriza Kids (10762), Animacao (16) ou Familia (10751)
-    if (!jaTemGeneros && lim <= 10) comGen = "&with_genres=10762|16|10751";
-    else if (!jaTemGeneros && lim <= 12) comGen = "&with_genres=10762|16|10751|35|10759";
+    // Para series <= 10 anos, prioriza Kids (10762) e Familia (10751) — sem Animacao (16) solta para evitar desenhos adultos
+    if (!jaTemGeneros && lim <= 10) comGen = "&with_genres=10762|10751";
+    else if (!jaTemGeneros && lim <= 12) comGen = "&with_genres=10762|10751|35|10759";
 
     if (semGen[0]) {
       snprintf(dst, cap, "%s&without_genres=%s", comGen, semGen);

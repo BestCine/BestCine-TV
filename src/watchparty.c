@@ -501,7 +501,10 @@ static void parseChatMsgObj(const char *obj, const char *fim, const char *selfMe
   js_texto(obj, fim, "body", msg->body, sizeof msg->body);
   msg->sentAtMs = (long long)js_num(obj, fim, "sent_at", 0);
   msg->mine = jsBool(obj, fim, "mine", 0);
-  if (!msg->mine && selfMemberId && selfMemberId[0] && strcmp(msg->memberId, selfMemberId) == 0) {
+  msg->system = jsBool(obj, fim, "system", 0) || strcmp(msg->memberId, "system") == 0;
+  if (msg->system) {
+    msg->mine = 0;
+  } else if (!msg->mine && selfMemberId && selfMemberId[0] && strcmp(msg->memberId, selfMemberId) == 0) {
     msg->mine = 1;
   }
 }
@@ -519,7 +522,7 @@ static void inserirChatMsgLocked(const WpChatMsg *m) {
     gEst.nChat = WP_MAX_CHAT - 1;
   }
   gEst.chat[gEst.nChat++] = *m;
-  if (!m->mine && !gChatAberto) {
+  if (!m->mine && !m->system && !gChatAberto) {
     gEst.naoLidas++;
     {
       char prev[224];
