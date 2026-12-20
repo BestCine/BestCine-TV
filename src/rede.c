@@ -128,8 +128,8 @@ void rede_definir_dns(int modo) {
 #define NV_VERSAO "1.1.13"
 #endif
 
-// Assina automaticamente requisicoes para rotas dedicadas (/bestcine-tv/ e /bestcine-vod/)
-// com HMAC-SHA256 + timestamp usando NV_BESTCINE_CLIENT_SECRET (injetado via GitHub Secrets).
+// Envia X-BestCine-Client e assina com HMAC-SHA256 + timestamp (usando o secret
+// injetado em build-time) em /manifest.json, /catalog/, /bestcine-tv/ e /bestcine-vod/.
 static const char *const *bcAssinarCabecalhos(const char *url, const char *const *orig,
                                               const char *out[32],
                                               char hClient[80], char hTs[48], char hSig[96]) {
@@ -137,8 +137,12 @@ static const char *const *bcAssinarCabecalhos(const char *url, const char *const
   char tok[160], pathOnly[512], msg[768], sigHex[65];
   size_t tokLen, pathLen;
   int n = 0;
+  int ehRotaAssinada, ehRotaAddon;
   long long ts;
-  if (!url || (!strstr(url, "/bestcine-tv/") && !strstr(url, "/bestcine-vod/"))) return orig;
+  if (!url) return orig;
+  ehRotaAssinada = (strstr(url, "/bestcine-tv/") != NULL || strstr(url, "/bestcine-vod/") != NULL);
+  ehRotaAddon = (strstr(url, "/manifest.json") != NULL || strstr(url, "/catalog/") != NULL);
+  if (!ehRotaAssinada && !ehRotaAddon) return orig;
   bcPos = strstr(url, "/bc_");
   if (!bcPos) return orig;
   tokEnd = strchr(bcPos + 1, '/');

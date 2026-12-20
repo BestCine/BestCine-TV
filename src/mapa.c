@@ -936,18 +936,28 @@ void mapa_vizinhos_montar(const MapaVizEntrada *e, MapaVizinhos *v) {
 // 2c. CLIMAS. A tabela editorial e a regra de cada um.
 
 static const struct { const char *nome; int filme, tv; } GEN_CANON[] = {
-  { "action", MAPA_G_ACAO, 0 }, { "ação", MAPA_G_ACAO, 0 }, { "acción", MAPA_G_ACAO, 0 },
+  { "action", MAPA_G_ACAO, 0 }, { "ação", MAPA_G_ACAO, 0 }, { "acao", MAPA_G_ACAO, 0 }, { "acción", MAPA_G_ACAO, 0 },
   { "adventure", MAPA_G_AVENTURA, 0 }, { "aventura", MAPA_G_AVENTURA, 0 },
   { "action & adventure", MAPA_G_ACAO, MAPA_G_AVENTURA },
+  { "ação & aventura", MAPA_G_ACAO, MAPA_G_AVENTURA },
+  { "ação e aventura", MAPA_G_ACAO, MAPA_G_AVENTURA },
+  { "animation", MAPA_G_ANIMACAO, 0 }, { "animação", MAPA_G_ANIMACAO, 0 }, { "animacao", MAPA_G_ANIMACAO, 0 },
+  { "animación", MAPA_G_ANIMACAO, 0 }, { "anime", MAPA_G_ANIMACAO, 0 },
   { "comedy", MAPA_G_COMEDIA, 0 }, { "comédia", MAPA_G_COMEDIA, 0 }, { "comedia", MAPA_G_COMEDIA, 0 },
   { "crime", MAPA_G_CRIME, 0 }, { "crimen", MAPA_G_CRIME, 0 },
+  { "documentary", MAPA_G_DOCUMENTARIO, 0 }, { "documentário", MAPA_G_DOCUMENTARIO, 0 },
+  { "documentario", MAPA_G_DOCUMENTARIO, 0 }, { "documental", MAPA_G_DOCUMENTARIO, 0 },
   { "drama", MAPA_G_DRAMA, 0 },
   { "family", MAPA_G_FAMILIA, 0 }, { "família", MAPA_G_FAMILIA, 0 }, { "familia", MAPA_G_FAMILIA, 0 },
   { "fantasy", MAPA_G_FANTASIA, 0 }, { "fantasia", MAPA_G_FANTASIA, 0 }, { "fantasía", MAPA_G_FANTASIA, 0 },
   { "science fiction", MAPA_G_FICCAO, 0 }, { "sci-fi", MAPA_G_FICCAO, 0 },
-  { "ficção científica", MAPA_G_FICCAO, 0 }, { "ciencia ficción", MAPA_G_FICCAO, 0 },
+  { "ficção científica", MAPA_G_FICCAO, 0 }, { "ficcao cientifica", MAPA_G_FICCAO, 0 }, { "ciencia ficción", MAPA_G_FICCAO, 0 },
   { "sci-fi & fantasy", MAPA_G_FICCAO, MAPA_G_FANTASIA },
+  { "sci-fi & fantasia", MAPA_G_FICCAO, MAPA_G_FANTASIA },
+  { "ficção científica & fantasia", MAPA_G_FICCAO, MAPA_G_FANTASIA },
+  { "ficção científica e fantasia", MAPA_G_FICCAO, MAPA_G_FANTASIA },
   { "mystery", MAPA_G_MISTERIO, 0 }, { "mistério", MAPA_G_MISTERIO, 0 }, { "misterio", MAPA_G_MISTERIO, 0 },
+  { "romance", MAPA_G_ROMANCE, 0 },
   { "horror", MAPA_G_TERROR, 0 }, { "terror", MAPA_G_TERROR, 0 },
   { "thriller", MAPA_G_SUSPENSE, 0 }, { "suspense", MAPA_G_SUSPENSE, 0 },
 };
@@ -974,6 +984,7 @@ unsigned mapa_genero_mascara(const char *nome) {
 static const int GEN_TMDB[MAPA_G_N][2] = {
   { 0, 0 }, { 28, 10759 }, { 12, 10759 }, { 35, 35 }, { 80, 80 }, { 18, 18 },
   { 10751, 10751 }, { 14, 10765 }, { 878, 10765 }, { 9648, 9648 }, { 27, 0 }, { 53, 0 },
+  { 16, 16 }, { 10749, 0 }, { 99, 99 },
 };
 
 // COMO UM CLIMA SE DEFINE.
@@ -1022,6 +1033,31 @@ static const ClimaRegra CLIMAS[MAPA_CLIMA_N] = {
   { "O mundo depois", "O que sobra quando algo dá errado", CLIMA_KW, 0,
     { MAPA_G_FICCAO, 0, 0 }, MAPA_G_DRAMA,
     { "post-apocalyptic future", "dystopia", "climate change", NULL } },
+  // Generos diretos (indices 11..22): preservam os indices 0..10 dos climas.
+  { "Ação", "Adrenalina, lutas e perseguições", CLIMA_GEN, 0,
+    { MAPA_G_ACAO, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Aventura", "Jornadas épicas e mundos para explorar", CLIMA_GEN, 0,
+    { MAPA_G_AVENTURA, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Animação", "Desenhos, animes e histórias animadas", CLIMA_GEN, 0,
+    { MAPA_G_ANIMACAO, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Comédia", "Leves e divertidos para dar risada", CLIMA_GEN, 0,
+    { MAPA_G_COMEDIA, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Crime", "Investigações, máfia e golpes", CLIMA_GEN, 0,
+    { MAPA_G_CRIME, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Documentário", "Histórias reais, ciência e descobertas", CLIMA_GEN, 0,
+    { MAPA_G_DOCUMENTARIO, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Drama", "Histórias intensas e marcantes", CLIMA_GEN, 0,
+    { MAPA_G_DRAMA, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Família", "Para assistir com toda a família", CLIMA_GEN, 0,
+    { MAPA_G_FAMILIA, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Fantasia", "Magia, reinos e mundos fantásticos", CLIMA_GEN, 0,
+    { MAPA_G_FANTASIA, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Ficção científica", "Futuro, espaço e tecnologia", CLIMA_GEN, 0,
+    { MAPA_G_FICCAO, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Romance", "Paixões, encontros e emoção", CLIMA_GEN, 0,
+    { MAPA_G_ROMANCE, 0, 0 }, 0, { NULL, NULL, NULL, NULL } },
+  { "Terror e Suspense", "Sustos, tensão e mistério", CLIMA_GEN, 0,
+    { MAPA_G_TERROR, MAPA_G_SUSPENSE, MAPA_G_MISTERIO }, 0, { NULL, NULL, NULL, NULL } },
 };
 
 static const ClimaRegra *climaRegra(int id) {
@@ -1030,6 +1066,7 @@ static const ClimaRegra *climaRegra(int id) {
 
 const char *mapa_clima_nome(int id) { const ClimaRegra *r = climaRegra(id); return r ? r->nome : ""; }
 const char *mapa_clima_descricao(int id) { const ClimaRegra *r = climaRegra(id); return r ? r->desc : ""; }
+int mapa_clima_eh_genero(int id) { return id >= MAPA_CLIMA_MOODS && id < MAPA_CLIMA_N; }
 
 int mapa_clima_n_kw(int id) {
   const ClimaRegra *r = climaRegra(id);
@@ -1069,16 +1106,22 @@ int mapa_clima_casa(int id, unsigned generos, const char *const *kws, int nKw, i
 int mapa_clima_consulta(int id, int serie, const long *ids, int nIds, char *dst, size_t n) {
   const ClimaRegra *r = climaRegra(id);
   size_t k = 0;
-  int i, nk = 0, gen;
+  int i, nk = 0;
   if (!r || !dst || !n) return 0;
   dst[0] = 0;
   if (r->soSerie && !serie) return 0;
-  gen = GEN_TMDB[r->gen[0]][serie ? 1 : 0];
   if (r->modo != CLIMA_KW) {
-    // Genero que a TV nao tem: o clima so de genero nao existe para series; o
-    // de genero + palavra segue so pelas palavras.
-    if (!gen && r->modo == CLIMA_GEN) return 0;
-    if (gen) k += (size_t)snprintf(dst + k, n - k, "with_genres=%d", gen);
+    // Genero que a TV nao tem: o clima so de genero tenta todos os r->gen[]
+    // declarados (unidos por "|" = OU no TMDB); se nenhum existir na TV, 0.
+    int ng = 0;
+    for (i = 0; i < 3 && r->gen[i]; i++) {
+      int g = GEN_TMDB[r->gen[i]][serie ? 1 : 0];
+      if (!g) continue;
+      k += (size_t)snprintf(dst + k, n - k, "%s%d",
+                            ng ? "%7C" : "with_genres=", g);
+      ng++;
+    }
+    if (!ng && r->modo == CLIMA_GEN) return 0;
   }
   if (r->modo != CLIMA_GEN) {
     for (i = 0; i < nIds && i < CLIMA_KW_MAX && k + 24 < n; i++) {
@@ -2322,7 +2365,7 @@ static void climaCacheLer(const char *idioma) {
   ClimaRemoto *r = NULL;
   long long agora = (long long)time(NULL);
   if (!txt) return;
-  snprintf(esperado, sizeof esperado, "NVCLIMA 1\nL\t%s\n", idioma);
+  snprintf(esperado, sizeof esperado, "NVCLIMA 2\nL\t%s\n", idioma);
   if (strncmp(txt, esperado, strlen(esperado))) { free(txt); return; }
   pthread_mutex_lock(&travaClima);
   for (linha = txt + strlen(esperado); linha && *linha; linha = prox) {
@@ -2356,7 +2399,7 @@ static void climaCacheGravar(const char *idioma) {
   char *b = malloc(cap);
   int i, j;
   if (!b) return;
-  k += (size_t)snprintf(b + k, cap - k, "NVCLIMA 1\nL\t%s\n", idioma);
+  k += (size_t)snprintf(b + k, cap - k, "NVCLIMA 2\nL\t%s\n", idioma);
   pthread_mutex_lock(&travaClima);
   for (i = 0; i < nClimaKw && k + 256 < cap; i++)
     k += (size_t)snprintf(b + k, cap - k, "W\t%ld\t%s\n", climaKw[i].id, climaKw[i].nome);

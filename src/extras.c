@@ -33,6 +33,9 @@ extern void cat_historico_definir_id(const char *imdb, const char *tipo, int vis
 #ifdef NV_ANDROID
 #include "android.h"
 #endif
+#ifdef NV_TPK
+#include "ondever.h"
+#endif
 #ifdef NUVIO_TRAILER_TEST
 // Costura de teste (tests/notas0.c): a rede sai por macros para que o fio de
 // extras_pedir rode num binario de mesa, sem libcurl e sem conta.
@@ -2297,13 +2300,16 @@ void extras_trailer_abrir(int i) {
     printf("[trailer] android: falha ao abrir YouTube externo (%s)\n", url);
   }
   fflush(stdout);
-#elif defined(__EMSCRIPTEN__) || defined(NV_TPK)
-  // SAMSUNG: NAO abre mais nada (#136). No wgt o window.open trocava a
-  // propria pagina do app pelo youtube.com/watch — o video tocava, mas o
-  // Voltar nao tinha mais o Nuvio para onde voltar. O trailer da Samsung
-  // toca dentro do app (detail.c, SEC_TRAILERS); chegar aqui e defeito de
-  // quem chamou, e fica no registro.
-  printf("[trailer] extras_trailer_abrir na Samsung ignorado (%s)\n", url);
+#elif defined(NV_TPK)
+  if (ondever_tpk_abrir_youtube(yt)) {
+    printf("[trailer] tpk: aberto no YouTube da TV (%s)\n", url);
+  } else {
+    printf("[trailer] tpk: falha ao abrir YouTube da TV (%s)\n", url);
+  }
+  fflush(stdout);
+#elif defined(__EMSCRIPTEN__)
+  // SAMSUNG .wgt: NAO abre window.open (#136), pois substituiria a pagina do app.
+  printf("[trailer] extras_trailer_abrir na Samsung .wgt ignorado (%s)\n", url);
   fflush(stdout);
 #elif defined(NV_LINUX_DESKTOP)
   SDL_OpenURL(url);

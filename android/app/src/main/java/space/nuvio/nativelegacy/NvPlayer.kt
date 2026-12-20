@@ -281,6 +281,10 @@ object NvPlayer {
     private var cacheTiques = 0
     // Volume of this open (0..200) and the processor of its audio sink.
     private var ganhoPct = 100
+    // Volume explicito pedido via volume(pct) (ex.: trailer mudo/com som).
+    // -1 = nao pedido (usa ganhoPct). Persiste enquanto abrirMain aguarda o
+    // release anterior ou reabre, evitando perder mute/unmute por corrida.
+    private var volumePedido = -1
     // With bitstream (passthrough) the processor is bypassed by the sink, so
     // its gain needs no passthrough state here; C caps the row at 100%.
     private var processador: GanhoAudioProcessor? = null
@@ -296,8 +300,8 @@ object NvPlayer {
     }
 
     private fun aplicarGanho() {
-        player?.volume = GanhoMath.volumePlayer(ganhoPct)
-        processador?.ganho = GanhoMath.reforco(ganhoPct)
+        player?.volume = if (volumePedido >= 0) volumePedido / 100f else GanhoMath.volumePlayer(ganhoPct)
+        processador?.ganho = if (volumePedido >= 0) 1f else GanhoMath.reforco(ganhoPct)
     }
 
     // StreamFit passivo (PassivoMedidor.kt). Entrega de qualquer fio (os
@@ -1121,7 +1125,14 @@ object NvPlayer {
             }
         }
     }
-    @JvmStatic fun volume(pct: Int) { principal.post { player?.volume = pct.coerceIn(0, 100) / 100f } }
+    @JvmStatic fun volume(pct: Int) {
+        val v = pct.coerceIn(0, 100)
+        principal.post {
+            volumePedido = v
+            player?.volume = v / 100f
+            processador?.ganho = 1f
+        }
+    }
     // F07: cache limit for the NEXT opens (MB, 0 = off) and the session volume
     // 0..200 (above 100 only while the audio is PCM).
     // #338: buffer size in MiB (0 Auto; C already clamped it to free RAM), sticky, read at open.
@@ -1395,9 +1406,12 @@ object NvPlayer {
         val espera = if (esperaInicio < 0) SystemClock.elapsedRealtime() else esperaInicio
         if (esperaInicio < 0) {
             liberar()
-            // O C envia ganho/pausa depois de abrir; a espera nao pode apaga-los.
+            // O C envia ganho/volume/pausa depois de abrir; a espera nao pode apaga-los.
             ganhoPct = 100
-            if (!reabrindo) pausaPedida = false
+            if (!reabrindo) {
+                pausaPedida = false
+                volumePedido = -1
+            }
         }
         // MStar/Amlogic: o overlay e o decoder antigos precisam sair antes do novo.
         // Poll no Handler deixa Back/parar funcionar enquanto o release corre em fundo.
@@ -1988,6 +2002,10 @@ object NvPlayer {
             when (state) {
                 Player.STATE_BUFFERING -> ev(EV_BUFFER, 0)
                 Player.STATE_READY -> {
+                    if (volumePedido >= 0) {
+                        val alvo = volumePedido / 100f
+                        if (p.volume != alvo) p.volume = alvo
+                    }
                     if (live.ready()) Log.i(TAG, "[live] janela recuperada na mesma sessao=$minha")
                     ev(EV_BUFFER, 100)
                     Log.i(TAG, "[speed] ready parameters=${p.playbackParameters.speed} pcm=${recursosAtuais?.velocidadePcm}; awaiting native clock measurement")

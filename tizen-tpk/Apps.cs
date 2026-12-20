@@ -57,8 +57,47 @@ namespace NuvioTpk
 
         static void Lancar(string id)
         {
+            if (string.IsNullOrEmpty(id)) return;
+            if (id.StartsWith("youtube:", StringComparison.Ordinal))
+            {
+                LancarYoutube(id.Substring(8));
+                return;
+            }
             try { AppControl.SendLaunchRequest(new AppControl { ApplicationId = id, Operation = AppControlOperations.Default }); }
             catch (Exception e) { Log("launch " + id + ": " + e.Message); }
+        }
+
+        // Abre um trailer do YouTube no app oficial da TV Samsung (111299001912)
+        // com fallback para o handler padrao de URLs HTTPS (navegador da TV).
+        static void LancarYoutube(string videoId)
+        {
+            string vid = (videoId ?? "").Trim();
+            if (vid.Length == 0) return;
+            string url = "https://www.youtube.com/watch?v=" + vid;
+            try
+            {
+                var c = new AppControl
+                {
+                    ApplicationId = "111299001912",
+                    Operation = AppControlOperations.Default,
+                };
+                c.ExtraData.Add("PAYLOAD", "{\"values\":\"{\\\"videoId\\\":\\\"" + vid + "\\\"}\"}");
+                AppControl.SendLaunchRequest(c);
+                Log("youtube app launch " + vid);
+                return;
+            }
+            catch (Exception e) { Log("youtube app " + vid + ": " + e.Message); }
+            try
+            {
+                var c = new AppControl
+                {
+                    Operation = AppControlOperations.View,
+                    Uri = url,
+                };
+                AppControl.SendLaunchRequest(c);
+                Log("youtube view launch " + vid);
+            }
+            catch (Exception e2) { Log("youtube view " + vid + ": " + e2.Message); }
         }
 
         // A loja (org.volt.apps) abre na pagina do app com Sub_Menu=detail e

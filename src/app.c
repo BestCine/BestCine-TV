@@ -553,7 +553,15 @@ static unsigned long long perfilSimklCredencial;
 static _Atomic int perfilCarga; // 0=ocioso, 1=rede, 2=snapshot pronto
 static _Atomic unsigned perfilGeracao = 1;
 static pthread_mutex_t perfilTrava = PTHREAD_MUTEX_INITIALIZER;
-typedef struct { unsigned geracao; int perfil; char conta[96]; } PerfilPedido;
+typedef struct {
+  unsigned geracao;
+  int perfil;
+  char conta[96];
+  int bcAtiva;
+  char bcNome[96];
+  char bcEmail[160];
+  char bcAvatar[300];
+} PerfilPedido;
 static void *carregarPerfil(void *u) {
   PerfilPedido *pedido=u;
   PerfilDados novo={0};
@@ -561,11 +569,16 @@ static void *carregarPerfil(void *u) {
   unsigned long long skCredencial=0;
   // A pagina pertence a pessoa, nao ao Trakt. Preferimos o Trakt quando os
   // dois estao ligados para preservar o snapshot antigo; num perfil so com
-  // Simkl, identidade e historico mensal vem do proprio Simkl.
+  // Simkl, identidade e historico mensal vem do proprio Simkl; sem nenhum dos
+  // dois, usa o historico sincronizado da propria Conta BestCine.
   if (trakt_ativo()) sucesso=trakt_perfil(&novo);
   if (!sucesso && simkl_ativo()) {
     skCredencial=simklauth_credencial_copiar(NULL,0);
     sucesso=simkl_perfil(&novo);
+  }
+  if (!sucesso && pedido->bcAtiva) {
+    sucesso=sync_perfil_bestcine(pedido->perfil, pedido->bcNome,
+                                 pedido->bcEmail, pedido->bcAvatar, &novo);
   }
   pthread_mutex_lock(&perfilTrava);
   // A troca de conta/perfil invalida a resposta. O worker termina, mas nunca
@@ -604,6 +617,16 @@ static void pedirPerfil(void) {
   pedido->geracao=atomic_load_explicit(&perfilGeracao,memory_order_acquire);
   pedido->perfil=perfis_ativo();
   snprintf(pedido->conta,sizeof pedido->conta,"%s",sessao_usuario());
+  pedido->bcAtiva=sessao_bc_ativa();
+  if (pedido->bcAtiva) {
+    const ContaPerfil *pa = perfis_item_ativo();
+    const char *nm = (pa && pa->nome[0]) ? pa->nome : sessao_bc_nome();
+    const char *av = (pa && pa->avatarUrl[0]) ? pa->avatarUrl : sessao_bc_avatar();
+    const char *em = sessao_bc_email();
+    if (nm && nm[0]) snprintf(pedido->bcNome, sizeof pedido->bcNome, "%s", nm);
+    if (av && av[0]) snprintf(pedido->bcAvatar, sizeof pedido->bcAvatar, "%s", av);
+    if (em && em[0]) snprintf(pedido->bcEmail, sizeof pedido->bcEmail, "%s", em);
+  }
   if (pthread_create(&t, NULL, carregarPerfil, pedido) == 0) pthread_detach(t);
   else { free(pedido); atomic_store(&perfilCarga,0); perfil_definir_erro("Nao foi possivel iniciar a consulta. Tente novamente."); }
 }
@@ -5537,10 +5560,33 @@ void app_atualizar(float dt, Uint32 agora) {
     pthread_mutex_lock(&perfilTrava); snapshot=perfilPendente; sucesso=perfilSucesso;
     if (perfilSimklCredencial && perfilSimklCredencial != simklauth_credencial_copiar(NULL,0)) sucesso=0;
     pthread_mutex_unlock(&perfilTrava);
-    if (sucesso) perfil_definir_dados(&snapshot);
-    else if (!trakt_ativo() && !simkl_ativo())
+    if (sucesso) {
+      if (snapshot.fonte[0]) {
+        for (int di = 0; di < snapshot.nDestaques && di < PERFIL_MAX_DESTAQUES; di++) {
+          PerfilDestaque *p = &snapshot.destaques[di];
+          int ci = p->id[0] ? cat_indice_por_imdb(p->id) : -1;
+          const CatItem *c = ci >= 0 ? cat_item(ci) : NULL;
+          if (c) {
+            if (c->titulo[0]) snprintf(p->titulo, sizeof p->titulo, "%.*s", (int)(sizeof p->titulo - 1), c->titulo);
+            if (c->poster[0]) snprintf(p->poster, sizeof p->poster, "%s", c->poster);
+            if (c->backdrop[0]) snprintf(p->backdrop, sizeof p->backdrop, "%s", c->backdrop);
+          } else if (p->id[0]) {
+            for (int li = 0; li < contalib_n(); li++) {
+              const ContaLibItem *it = contalib_item(li);
+              if (it && !strcmp(it->id, p->id)) {
+                if (it->titulo[0]) snprintf(p->titulo, sizeof p->titulo, "%.*s", (int)(sizeof p->titulo - 1), it->titulo);
+                if (it->poster[0]) snprintf(p->poster, sizeof p->poster, "%s", it->poster);
+                if (it->backdrop[0]) snprintf(p->backdrop, sizeof p->backdrop, "%s", it->backdrop);
+                break;
+              }
+            }
+          }
+        }
+      }
+      perfil_definir_dados(&snapshot);
+    } else if (!trakt_ativo() && !simkl_ativo() && !sessao_bc_ativa())
       perfil_definir_estado(PERFIL_ESTADO_DESCONECTADO,
-                            "Nenhum histórico conectado. Vincule Trakt ou Simkl para ver seu perfil.");
+                            "Nenhum histórico conectado. Conecte sua conta BestCine, Trakt ou Simkl para ver seu perfil.");
     else perfil_definir_estado(PERFIL_ESTADO_INDISPONIVEL,
                                "Perfil indisponível. O último resumo continua seguro, se houver.");
     atomic_store_explicit(&perfilCarga, 0, memory_order_release);

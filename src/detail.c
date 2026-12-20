@@ -394,14 +394,12 @@ static int    trailerTentado = 0;
 // proximo degrau uma vez.
 static int    trailerEtapa = 0;
 static Uint32 trailerPrazo = 0;
-#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
 // 1 = the chain began with the dubbed YouTube trailer: fallback is Apple -> IMDb.
 static int    trailerDublado = 0;
 // 1 = the chain is the fullscreen "Watch trailer": same fallback, reopened fullscreen.
 static int    trailerEtapaCheia = 0;
-// Indice do trailer clicado em tela cheia (para fallback externo no Android).
+// Indice do trailer clicado em tela cheia (para fallback externo no Android/TPK/webOS).
 static int    trailerEtapaK = 0;
-#endif
 // ESQUERDA no comeco de QUALQUER fileira da pagina (e na coluna 0 da
 // filmografia, e na lista da colecao): o app abre a barra lateral POR CIMA da
 // pagina, que continua viva embaixo — mesmo foco, rolagem e trailer (dono,
@@ -555,7 +553,6 @@ static const char *trailerFonte(int k, int *qual, int cheia) {
 // A URL que a fonte `qual` tem para o titulo agora, ou NULL. E o degrau
 // seguinte do prazo do fundo (detail_atualizar): la a ordem ja foi decidida,
 // so falta saber se aquela fonte tem o que tocar.
-#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
 static const char *trailerUrlDaFonte(int qual) {
   const CatItem *ci = cat_item(idx);
   switch (qual) {
@@ -570,7 +567,6 @@ static const char *trailerUrlDaFonte(int qual) {
     default: return NULL;
   }
 }
-#endif
 static int temporada = 0;            // temporada ESCOLHIDA (nao a focada)
 // Repouso do foco sobre a fileira de temporadas, para trocar de temporada ao
 // PARAR numa pilula em vez de a cada pilula por que se passa.
@@ -1593,9 +1589,7 @@ static void abrirInterno(const HomeItem *it) {
   colListaScroll = colListaVel = 0.0f; pedAbrir = -1; ratTemp = 0; ratSinc = 0;
   trailerDesde = 0; trailerTentado = 0; trailerFade = 0.0f;
   trailerEtapa = 0; trailerPrazo = 0;
-#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
   trailerDublado = 0; trailerEtapaCheia = 0; trailerEtapaK = 0;
-#endif
   trailerSemFonteLogado = 0;
   trailercinema_zerar(&trailerCinema);
   idx = it->indice;
@@ -2701,13 +2695,13 @@ static int acaoEm(int n) {
 // (trailer_evento) e a pagina continua com o mesmo foco.
 static void tocarTrailerCheio(int k) {
   int qual = 0;
-#ifdef NV_ANDROID
+#if defined(NV_ANDROID) || defined(NV_TPK)
   // Na fileira de Trailers (YouTube/TMDB), se o usuario clicou explicitamente
   // num card especifico (2o, 3o trailer/teaser), abre aquele video no YouTube
   // em vez de repetir sempre a fonte 0 da Apple/IMDb.
   if (k > 0 && k < extras_n_trailers() && extras_trailer_yt(k)[0]) {
     if (trailer_aberto()) trailer_fechar();
-    trailerEtapa = 0; trailerPrazo = 0;
+    trailerEtapa = 0; trailerPrazo = 0; trailerEtapaCheia = 0;
     extras_trailer_abrir(k);
     return;
   }
@@ -2717,14 +2711,12 @@ static void tocarTrailerCheio(int k) {
     GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
     trailerEtapa = 0; trailerPrazo = 0;   // tela cheia: so o teclado fecha
     trailer_abrir(u, tela, ajustes_trailer_som(), 1);
-#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
     // Same deadline/fallback ladder as autoplay (trailerEscada), fullscreen.
     trailerEtapa = qual;
     trailerDublado = qual == TRF_YOUTUBE;
     trailerEtapaCheia = 1;
     trailerEtapaK = k;
     trailerPrazo = SDL_GetTicks() + NV_TRAILER_PREPARA_MS;
-#endif
   }
 #ifdef __EMSCRIPTEN__
   // SAMSUNG: NUNCA o navegador (#136). O window.open do wgt trocava a
@@ -2743,15 +2735,24 @@ static void tocarTrailerCheio(int k) {
 #endif
 }
 
-#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
+static int trailerProximoNaEscada(int qual) {
+  int aj = trailerfonte_ajuste(), tz = trailerfonte_tizen();
+  if (trailerDublado) return trailerfonte_depois_dublado(aj, tz, qual);
+  if (trailerEtapaCheia) {
+    int ordem[3], n = trailerfonte_ordem_cheia(aj, tz, trailerfonte_com_som(tz), ordem), i;
+    for (i = 0; i + 1 < n; i++) if (ordem[i] == qual) return ordem[i + 1];
+    return 0;
+  }
+  return trailerfonte_depois(aj, tz, qual);
+}
+
 static void trailerEscada(Uint32 agora, int topo) {
   // O PRAZO. Tocou: o prazo morre (buffering depois de `playing` nao e
   // falha). Nao tocou a tempo, ou o elemento deu erro (trailer_atualizar
   // ja fechou e marcou trailer_falhou): loga e passa para a PROXIMA fonte da
   // ordem do ajuste que tem trailer — em Automatico, Apple -> IMDb ->
-  // YouTube (o erro 153 do embed chega como -3 e anda na hora, #136); com
-  // uma fonte fixa nao ha proxima e fica a arte. Tela cheia (trailerEtapaCheia)
-  // entra tambem, fora do topo, e reabre em tela cheia.
+  // YouTube (ou IMDb -> Apple em tela cheia no .tpk); com uma fonte fixa nao
+  // ha proxima e fica a arte (ou fallback externo em tela cheia).
   // trailerEtapa: 0 nada, TRF_* a fonte aberta, -1 acabou.
   if (trailerEtapa > 0) {
     int venceu = trailer_aberto() && (trailerEtapaCheia || !trailer_cheia()) && !trailer_tocando() &&
@@ -2759,14 +2760,10 @@ static void trailerEscada(Uint32 agora, int topo) {
     int errou = !trailer_aberto() && trailer_falhou();
     if (trailer_aberto() && trailer_tocando()) trailerPrazo = 0;
     if ((venceu || errou) && (topo || trailerEtapaCheia)) {
-      // A PROXIMA DA ORDEM QUE TEM TRAILER: Apple -> IMDb -> YouTube na
-      // Samsung (#136). Uma fonte da ordem sem trailer para o titulo e
-      // pulada, nao encerra a fila.
-      int (*depois)(int, int, int) = trailerDublado ? trailerfonte_depois_dublado : trailerfonte_depois;
-      int prox = depois(trailerfonte_ajuste(), trailerfonte_tizen(), trailerEtapa);
+      int prox = trailerProximoNaEscada(trailerEtapa);
       const char *seg = NULL;
       while (prox && !(seg = trailerUrlDaFonte(prox)))
-        prox = depois(trailerfonte_ajuste(), trailerfonte_tizen(), prox);
+        prox = trailerProximoNaEscada(prox);
       printf("[trailer] detalhe: %s %d ms (%s, estado %d), %s%s\n",
              errou ? "erro em" : "sem playing em", NV_TRAILER_PREPARA_MS,
              trailerfonte_nome(trailerEtapa), trailer_estado(),
@@ -2782,9 +2779,9 @@ static void trailerEscada(Uint32 agora, int topo) {
         int eraCheia = trailerEtapaCheia;
         int kCheia = trailerEtapaK;
         trailerEtapa = -1; trailerPrazo = 0; trailerEtapaCheia = 0;
-#ifdef NV_ANDROID
+#ifndef __EMSCRIPTEN__
         // Tela cheia pedida pelo usuario: se Apple e IMDb falharem no player
-        // interno do Google TV, entrega o trailer ao YouTube da TV.
+        // interno (Android TV, Samsung TPK ou LG webOS), entrega ao YouTube/navegador.
         if (eraCheia && extras_n_trailers() > 0) {
           extras_trailer_abrir(kCheia < extras_n_trailers() ? kCheia : 0);
         }
@@ -2797,7 +2794,6 @@ static void trailerEscada(Uint32 agora, int topo) {
     }
   }
 }
-#endif
 
 // ---- segurar OK numa lista da pagina (ctxlista.h) -------------------------
 // A celula em foco aceita o menu? Filmografia e saga: sempre que ha obra (o
@@ -3820,20 +3816,16 @@ static void detail_atualizar_(float dt, Uint32 agora) {
         GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
         trailerTentado = 1;
         trailer_abrir(u, tela, ajustes_trailer_som(), 0);
-#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
         // A etapa e a FONTE aberta (TRF_*), para o prazo saber qual e a
-        // proxima na ordem do ajuste (trailerfonte_depois).
+        // proxima na ordem do ajuste (trailerProximoNaEscada).
         trailerEtapa = qual;
         trailerDublado = qual == TRF_YOUTUBE;
         trailerEtapaCheia = 0;
         trailerEtapaK = 0;
         trailerPrazo = agora + NV_TRAILER_PREPARA_MS;
-#endif
       }
     }
-#if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
     trailerEscada(agora, topo);
-#endif
     // trailer_mostra_video: no .tpk a arte fica ate o recorte do zoom
     // assentar (#178); na LG e no .wgt e sempre 1.
     { float alvo = (trailer_aberto() && trailer_tocando() && trailer_mostra_video()) ? 1.0f : 0.0f;

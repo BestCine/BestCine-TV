@@ -190,8 +190,10 @@ int  mapa_obra_do_catalogo(int indice, MapaObra *o);
 // palavras-chave do TMDB. O catalogo local alimenta todos na hora; o
 // /discover/movie|tv de um clima so e pedido quando ele e ABERTO
 // (mapa_clima_abrir), e fica em cache por 7 dias (explorar-climas.txt).
-#define MAPA_CLIMA_N      11
-#define MAPA_CLIMA_ITENS  24
+#define MAPA_CLIMA_MOODS    11
+#define MAPA_CLIMA_GENEROS  12
+#define MAPA_CLIMA_N        (MAPA_CLIMA_MOODS + MAPA_CLIMA_GENEROS)
+#define MAPA_CLIMA_ITENS    24
 
 typedef struct {
   int id;               // posicao na tabela editorial (mapa_clima_nome)
@@ -212,6 +214,7 @@ typedef struct {
 
 const char *mapa_clima_nome(int id);        // chave pt de i18n()
 const char *mapa_clima_descricao(int id);
+int  mapa_clima_eh_genero(int id);          // 1 = genero direto; 0 = clima editorial
 // Monta os climas do catalogo (fio principal) e ordena por afinidade. A ordem
 // e fixada aqui e nao muda quando o /discover chega: azulejo nao pula.
 void mapa_climas_pedir(void);
@@ -297,10 +300,11 @@ int  mapa_ler_lista(const char *json, int serie, MapaObra *o, int max, int *tota
 // /search/keyword: o id da palavra de nome EXATO `nome` (sem caixa). 0 = nao ha.
 long mapa_ler_keyword_id(const char *json, const char *nome);
 
-// Generos canonicos da regra dos climas (bit = 1 << MAPA_G_*).
+// Generos canonicos da regra dos climas e generos (bit = 1 << MAPA_G_*).
 enum { MAPA_G_ACAO = 1, MAPA_G_AVENTURA, MAPA_G_COMEDIA, MAPA_G_CRIME, MAPA_G_DRAMA,
        MAPA_G_FAMILIA, MAPA_G_FANTASIA, MAPA_G_FICCAO, MAPA_G_MISTERIO,
-       MAPA_G_TERROR, MAPA_G_SUSPENSE, MAPA_G_N };
+       MAPA_G_TERROR, MAPA_G_SUSPENSE,
+       MAPA_G_ANIMACAO, MAPA_G_ROMANCE, MAPA_G_DOCUMENTARIO, MAPA_G_N };
 // Mascara de um nome de genero ("Sci-Fi & Fantasy" liga dois bits). Aceita os
 // nomes em ingles, portugues e espanhol que o catalogo e o TMDB mandam.
 unsigned mapa_genero_mascara(const char *nome);

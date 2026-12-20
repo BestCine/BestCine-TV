@@ -52,6 +52,11 @@ void servidores_esquecer_todos(void);   // servidores.c: wipe every profile's to
 #include "guia.h"
 #include "js.h"
 #include "jsw.h"
+#include "perfildados.h"
+#include "metaprov.h"
+#include <ctype.h>
+#include <math.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -2638,6 +2643,474 @@ void sync_esquecer_usuario(void) {
   dados_apagar(SY_AJUSTES_LOCAIS);
   resumoFixo("sem conta");
   printf("[sync] dados do usuario apagados deste aparelho\n");
+}
+
+// ---------------- Perfil e Estatisticas (Sync Nativo BestCine) ----------------
+
+#define BC_PERFIL_EV_MAX   600
+#define BC_PERFIL_GEN_MAX  32
+
+typedef struct {
+  char id[48];
+  char tipo[8];
+  char titulo[128];
+  int  temporada, episodio;
+  long long quandoMs;
+  int  minutos;
+} BcPerfilEvento;
+
+typedef struct {
+  PerfilDestaque dest;
+  char tipo[8];
+  long long ultimoMs;
+} BcPerfilRank;
+
+typedef struct {
+  char nome[40];
+  int  quantidade;
+} BcPerfilGen;
+
+static int bcPerfilEqCi(const char *a, const char *b) {
+  if (!a || !b) return 0;
+  while (*a && *b) {
+    if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+    a++; b++;
+  }
+  return *a == 0 && *b == 0;
+}
+
+static int bcPerfilIdIgnorado(const char *id) {
+  if (!id || !id[0]) return 1;
+  return !strncmp(id, "bestcine_tv_", 12) ||
+         !strncmp(id, "m3u:", 4) ||
+         !strncmp(id, "xtream:", 7) ||
+         !strncmp(id, "stalker:", 8);
+}
+
+static const char *bcPerfilTipoBase(const char *t, int ep) {
+  if (ep > 0) return "series";
+  if (t && (!strcmp(t, "series") || !strcmp(t, "show") ||
+            !strcmp(t, "tv") || !strcmp(t, "anime")))
+    return "series";
+  return "movie";
+}
+
+static long long bcPerfilInstante(const char *p, const char *f, const char *chave) {
+  char txt[64];
+  double v;
+  if (js_texto(p, f, chave, txt, sizeof txt) && txt[0]) {
+    if (strchr(txt, '-') || strchr(txt, 'T') || strchr(txt, ' ')) {
+      long long ms = js_ms_iso(txt);
+      return ms > 0 ? ms : 0;
+    }
+    v = strtod(txt, NULL);
+  } else {
+    v = js_num(p, f, chave, 0.0);
+  }
+  if (!isfinite(v) || v <= 0.0) return 0;
+  if (v < 1000000000000.0) v *= 1000.0;
+  if (!isfinite(v) || v >= (double)LLONG_MAX) return 0;
+  return (long long)v;
+}
+
+static int bcPerfilNoMes(long long ms, const struct tm *mes, int *diaOut) {
+  time_t ts;
+  struct tm loc;
+  if (ms <= 0 || !mes) return 0;
+  ts = (time_t)(ms / 1000LL);
+  if (!localtime_r(&ts, &loc)) return 0;
+  if (loc.tm_year != mes->tm_year || loc.tm_mon != mes->tm_mon) return 0;
+  if (loc.tm_mday < 1 || loc.tm_mday > 31) return 0;
+  if (diaOut) *diaOut = loc.tm_mday;
+  return 1;
+}
+
+static void bcPerfilMesclarEvento(BcPerfilEvento *evs, int *nEvs,
+                                  const char *id, const char *tipo,
+                                  const char *titulo, int temp, int ep,
+                                  long long quandoMs, int minutos) {
+  int i;
+  if (!evs || !nEvs || bcPerfilIdIgnorado(id)) return;
+  if (temp < 0) temp = 0;
+  if (ep <= 0) { temp = 0; ep = 0; }
+  if (minutos < 0) minutos = 0;
+  if (minutos > 600) minutos = 600;
+  for (i = 0; i < *nEvs; i++) {
+    if (!strcmp(evs[i].id, id) && evs[i].temporada == temp && evs[i].episodio == ep) {
+      if (quandoMs > evs[i].quandoMs) evs[i].quandoMs = quandoMs;
+      if (minutos > evs[i].minutos) evs[i].minutos = minutos;
+      if (titulo && titulo[0] && !evs[i].titulo[0])
+        snprintf(evs[i].titulo, sizeof evs[i].titulo, "%s", titulo);
+      if (ep > 0 || !strcmp(tipo, "series"))
+        snprintf(evs[i].tipo, sizeof evs[i].tipo, "series");
+      return;
+    }
+  }
+  if (*nEvs >= BC_PERFIL_EV_MAX) return;
+  {
+    BcPerfilEvento *e = &evs[(*nEvs)++];
+    memset(e, 0, sizeof *e);
+    snprintf(e->id, sizeof e->id, "%s", id);
+    snprintf(e->tipo, sizeof e->tipo, "%s", bcPerfilTipoBase(tipo, ep));
+    if (titulo && titulo[0]) snprintf(e->titulo, sizeof e->titulo, "%s", titulo);
+    e->temporada = temp;
+    e->episodio = ep;
+    e->quandoMs = quandoMs;
+    e->minutos = minutos;
+  }
+}
+
+static int bcPerfilLerVistosJson(const char *json, const struct tm *mes,
+                                 BcPerfilEvento *evs, int *nEvs,
+                                 long long *maisVelhoMs) {
+  const char *p;
+  int linhas = 0;
+  if (!json) return 0;
+  for (p = js_raiz_array(json); p; p = js_prox(js_fim(p))) {
+    const char *f = js_fim(p);
+    char rawId[64] = "", id[48] = "", tipo[24] = "", titulo[128] = "";
+    int tI = 0, eI = 0, temp, ep;
+    long long ms;
+    linhas++;
+    if (!js_texto(p, f, "content_id", rawId, sizeof rawId) || !rawId[0]) continue;
+    ms = bcPerfilInstante(p, f, "watched_at");
+    if (ms > 0 && maisVelhoMs && (*maisVelhoMs == 0 || ms < *maisVelhoMs))
+      *maisVelhoMs = ms;
+    if (!bcPerfilNoMes(ms, mes, NULL)) continue;
+    prog_content_id(id, sizeof id, rawId, &tI, &eI);
+    js_texto(p, f, "content_type", tipo, sizeof tipo);
+    js_texto(p, f, "title", titulo, sizeof titulo);
+    temp = (int)js_num(p, f, "season", 0.0);
+    ep   = (int)js_num(p, f, "episode", 0.0);
+    if (ep <= 0 && eI > 0) { temp = tI; ep = eI; }
+    bcPerfilMesclarEvento(evs, nEvs, id, tipo, titulo, temp, ep, ms, 0);
+  }
+  return linhas;
+}
+
+static void bcPerfilLerProgressoJson(const char *json, const struct tm *mes,
+                                     BcPerfilEvento *evs, int *nEvs) {
+  const char *p;
+  if (!json) return;
+  for (p = js_raiz_array(json); p; p = js_prox(js_fim(p))) {
+    const char *f = js_fim(p);
+    char rawId[64] = "", id[48] = "", tipo[24] = "";
+    int tI = 0, eI = 0, temp, ep, mins;
+    double pos, dur, efetivo;
+    long long ms;
+    if (!js_texto(p, f, "content_id", rawId, sizeof rawId) || !rawId[0]) continue;
+    ms = bcPerfilInstante(p, f, "last_watched");
+    if (!ms) ms = bcPerfilInstante(p, f, "updated_at");
+    if (!bcPerfilNoMes(ms, mes, NULL)) continue;
+    pos = js_num(p, f, "position_ms", -1.0);
+    dur = js_num(p, f, "duration_ms", -1.0);
+    if (pos < 0.0) pos = js_num(p, f, "position", 0.0);
+    if (dur < 0.0) dur = js_num(p, f, "duration", 0.0);
+    pos /= 1000.0;
+    dur /= 1000.0;
+    if (!isfinite(pos) || pos < 60.0) continue;
+    efetivo = (isfinite(dur) && dur >= 60.0 && pos > dur) ? dur : pos;
+    mins = (int)((efetivo + 30.0) / 60.0);
+    if (mins < 1) mins = 1;
+    prog_content_id(id, sizeof id, rawId, &tI, &eI);
+    js_texto(p, f, "content_type", tipo, sizeof tipo);
+    temp = (int)js_num(p, f, "season", 0.0);
+    ep   = (int)js_num(p, f, "episode", 0.0);
+    if (ep <= 0 && eI > 0) { temp = tI; ep = eI; }
+    bcPerfilMesclarEvento(evs, nEvs, id, tipo, NULL, temp, ep, ms, mins);
+  }
+}
+
+static void bcPerfilGeneroAdicionar(BcPerfilGen *gens, int *nGens, const char *cru, int peso) {
+  static const char *const en[] = {
+    "drama", "science-fiction", "science fiction", "sci-fi", "sci-fi & fantasy",
+    "comedy", "crime", "thriller", "action", "action & adventure", "mystery",
+    "history", "fantasy", "horror", "adventure", "romance", "documentary",
+    "animation", "family", "war", "western", "music", "biography"
+  };
+  static const char *const pt[] = {
+    "Drama", "Ficção científica", "Ficção científica", "Ficção científica", "Ficção científica",
+    "Comédia", "Crime", "Suspense", "Ação", "Ação", "Mistério",
+    "História", "Fantasia", "Terror", "Aventura", "Romance", "Documentário",
+    "Animação", "Família", "Guerra", "Faroeste", "Música", "Biografia"
+  };
+  const char *nome = cru;
+  unsigned k;
+  int i;
+  if (!cru || !cru[0] || !gens || !nGens) return;
+  if (peso < 1) peso = 1;
+  for (k = 0; k < sizeof en / sizeof *en; k++) {
+    if (bcPerfilEqCi(cru, en[k])) { nome = pt[k]; break; }
+  }
+  for (i = 0; i < *nGens; i++) {
+    if (!strcmp(gens[i].nome, nome)) { gens[i].quantidade += peso; return; }
+  }
+  if (*nGens < BC_PERFIL_GEN_MAX) {
+    snprintf(gens[*nGens].nome, sizeof gens[*nGens].nome, "%s", nome);
+    gens[*nGens].quantidade = peso;
+    (*nGens)++;
+  }
+}
+
+static void bcPerfilGenerosDeMeta(const char *json, BcPerfilGen *gens, int *nGens, int peso) {
+  const char *g = strstr(json, "\"genres\"");
+  if (!g) g = strstr(json, "\"genre\"");
+  if (!g || !(g = strchr(g, '['))) return;
+  g++;
+  while (*g && *g != ']') {
+    char nome[40];
+    size_t n = 0;
+    while (*g && *g != '"' && *g != ']') g++;
+    if (*g != '"') break;
+    g++;
+    while (*g && *g != '"' && n + 1 < sizeof nome) {
+      if (*g == '\\' && g[1]) g++;
+      nome[n++] = *g++;
+    }
+    nome[n] = 0;
+    if (nome[0]) bcPerfilGeneroAdicionar(gens, nGens, nome, peso);
+    if (*g == '"') g++;
+  }
+}
+
+int sync_perfil_bestcine(int perfil, const char *nome, const char *email,
+                         const char *avatar, struct PerfilDados *d) {
+  static const char *const meses[] = {
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+  };
+  time_t agora = time(NULL);
+  struct tm mes, primeiro;
+  long long inicioMesMs;
+  BcPerfilEvento *evs;
+  BcPerfilRank *rank = NULL;
+  BcPerfilGen gens[BC_PERFIL_GEN_MAX];
+  int nEvs = 0, nRank = 0, nGens = 0;
+  int ano, dias, i, j, pagina;
+  int teveVistosRemoto = 0;
+  if (!d) return 0;
+  memset(d, 0, sizeof *d);
+  if (perfil < 1) perfil = 1;
+
+  if (!localtime_r(&agora, &mes)) return 0;
+  ano = mes.tm_year + 1900;
+  snprintf(d->periodo, sizeof d->periodo, "%s %d", i18n(meses[mes.tm_mon]), ano);
+  dias = 31;
+  if (mes.tm_mon == 1)
+    dias = (ano % 4 == 0 && (ano % 100 != 0 || ano % 400 == 0)) ? 29 : 28;
+  else if (mes.tm_mon == 3 || mes.tm_mon == 5 || mes.tm_mon == 8 || mes.tm_mon == 10)
+    dias = 30;
+  d->nDias = dias;
+  primeiro = mes;
+  primeiro.tm_mday = 1;
+  primeiro.tm_hour = primeiro.tm_min = primeiro.tm_sec = 0;
+  primeiro.tm_isdst = -1;
+  inicioMesMs = (long long)mktime(&primeiro) * 1000LL;
+  d->primeiroDiaSemana = primeiro.tm_wday;
+
+  // Identidade do perfil ativo + Conta BestCine.
+  if (nome && nome[0]) snprintf(d->nome, sizeof d->nome, "%s", nome);
+  else snprintf(d->nome, sizeof d->nome, "BestCine");
+  if (avatar && avatar[0]) snprintf(d->avatar, sizeof d->avatar, "%s", avatar);
+  if (email && email[0]) {
+    const char *at = strchr(email, '@');
+    size_t len = at ? (size_t)(at - email) : strlen(email);
+    char handle[64];
+    if (len >= sizeof handle) len = sizeof handle - 1;
+    memcpy(handle, email, len);
+    handle[len] = 0;
+    if (handle[0] && !bcPerfilEqCi(handle, d->nome))
+      snprintf(d->usuario, sizeof d->usuario, "%s", handle);
+  }
+  snprintf(d->fonte, sizeof d->fonte, "BestCine");
+
+  evs = (BcPerfilEvento *)calloc(BC_PERFIL_EV_MAX, sizeof *evs);
+  if (!evs) {
+    d->parcial = 1;
+    snprintf(d->aviso, sizeof d->aviso,
+             "Resumo mensal do histórico sincronizado na Conta BestCine.");
+    return 1;
+  }
+
+  // 1. Vistos sincronizados na Conta BestCine (ate 2 paginas recentes = 1000 itens).
+  for (pagina = 1; pagina <= 2; pagina++) {
+    char corpo[128];
+    int st = 0;
+    char *resp;
+    long long maisVelho = 0;
+    int lidas;
+    snprintf(corpo, sizeof corpo,
+             "{\"p_profile_id\":%d,\"p_page\":%d,\"p_page_size\":500}", perfil, pagina);
+    resp = sessao_rpc("sync_pull_watched_items", corpo, &st);
+    if (!resp || st < 200 || st >= 300) {
+      free(resp);
+      break;
+    }
+    teveVistosRemoto = 1;
+    lidas = bcPerfilLerVistosJson(resp, &mes, evs, &nEvs, &maisVelho);
+    free(resp);
+    if (lidas < 500 || (maisVelho > 0 && maisVelho < inicioMesMs)) break;
+  }
+  if (!teveVistosRemoto) {
+    char *copia = contacache_ler(CC_VISTOS, perfil, sessao_usuario(), NULL);
+    if (copia) {
+      bcPerfilLerVistosJson(copia, &mes, evs, &nEvs, NULL);
+      free(copia);
+    }
+  }
+
+  // 2. Progresso sincronizado na Conta BestCine (traz duracao real assistida
+  //    em minutos e atividade de outros dispositivos no mes corrente).
+  {
+    char corpo[128];
+    int st = 0;
+    char *resp;
+    snprintf(corpo, sizeof corpo, "{\"p_profile_id\":%d,\"p_limit\":500}", perfil);
+    resp = sessao_rpc("sync_pull_watch_progress", corpo, &st);
+    if (resp && st >= 200 && st < 300)
+      bcPerfilLerProgressoJson(resp, &mes, evs, &nEvs);
+    free(resp);
+  }
+
+  // 3. Progresso local pendente ou recem-assistido nesta TV (offline-safe).
+  {
+    ProgRegistro *loc = (ProgRegistro *)calloc(PROG_MAX, sizeof *loc);
+    if (loc) {
+      int nLoc = prog_ler(loc, PROG_MAX);
+      for (i = 0; i < nLoc; i++) {
+        const ProgRegistro *r = &loc[i];
+        double efetivo;
+        int mins;
+        if (r->perfil != perfil) continue;
+        if (r->tocou == 0 || !isfinite(r->posSeg) || r->posSeg < 60.0) continue;
+        if (!bcPerfilNoMes(r->lastWatchedMs, &mes, NULL)) continue;
+        efetivo = (isfinite(r->durSeg) && r->durSeg >= 60.0 && r->posSeg > r->durSeg)
+                    ? r->durSeg : r->posSeg;
+        mins = (int)((efetivo + 30.0) / 60.0);
+        if (mins < 1) mins = 1;
+        bcPerfilMesclarEvento(evs, &nEvs, r->contentId, r->tipo, NULL,
+                              r->temporada, r->episodio, r->lastWatchedMs, mins);
+      }
+      free(loc);
+    }
+  }
+
+  // 4. Agrega metricas do mes e ranking de obras mais vistas.
+  if (nEvs > 0) rank = (BcPerfilRank *)calloc((size_t)nEvs, sizeof *rank);
+  for (i = 0; i < nEvs; i++) {
+    const BcPerfilEvento *ev = &evs[i];
+    int dia = 0, ri = -1;
+    d->plays++;
+    if (!strcmp(ev->tipo, "movie")) d->filmes++;
+    else if (ev->temporada > 0 && ev->episodio > 0) d->episodios++;
+    d->minutos += ev->minutos;
+    if (bcPerfilNoMes(ev->quandoMs, &mes, &dia) && dia >= 1 && dia <= d->nDias)
+      d->atividade[dia - 1]++;
+    if (!rank) continue;
+    for (j = 0; j < nRank; j++) {
+      if (!strcmp(rank[j].dest.id, ev->id)) { ri = j; break; }
+    }
+    if (ri < 0) {
+      ri = nRank++;
+      snprintf(rank[ri].dest.id, sizeof rank[ri].dest.id, "%s", ev->id);
+      snprintf(rank[ri].tipo, sizeof rank[ri].tipo, "%s", ev->tipo);
+      if (!strncmp(ev->id, "tt", 2)) {
+        snprintf(rank[ri].dest.poster, sizeof rank[ri].dest.poster,
+                 "https://images.metahub.space/poster/medium/%.20s/img", ev->id);
+        snprintf(rank[ri].dest.backdrop, sizeof rank[ri].dest.backdrop,
+                 "https://images.metahub.space/background/medium/%.20s/img", ev->id);
+      }
+    }
+    rank[ri].dest.plays++;
+    rank[ri].dest.minutos += ev->minutos;
+    if (ev->titulo[0] && !rank[ri].dest.titulo[0])
+      snprintf(rank[ri].dest.titulo, sizeof rank[ri].dest.titulo, "%s", ev->titulo);
+    if (ev->quandoMs >= rank[ri].ultimoMs) {
+      rank[ri].ultimoMs = ev->quandoMs;
+      if (!strcmp(ev->tipo, "movie"))
+        snprintf(rank[ri].dest.detalhe, sizeof rank[ri].dest.detalhe, "%s", i18n("Filme"));
+      else if (ev->temporada > 0 && ev->episodio > 0)
+        snprintf(rank[ri].dest.detalhe, sizeof rank[ri].dest.detalhe, i18n("T%dE%d"),
+                 ev->temporada, ev->episodio);
+      else
+        snprintf(rank[ri].dest.detalhe, sizeof rank[ri].dest.detalhe, "%s", i18n("Série"));
+    }
+  }
+  free(evs);
+
+  // Ordena por mais reproduzidos, depois minutos assistidos, depois mais recente.
+  for (i = 0; i < nRank; i++) {
+    for (j = i + 1; j < nRank; j++) {
+      int troca = 0;
+      if (rank[j].dest.plays != rank[i].dest.plays)
+        troca = rank[j].dest.plays > rank[i].dest.plays;
+      else if (rank[j].dest.minutos != rank[i].dest.minutos)
+        troca = rank[j].dest.minutos > rank[i].dest.minutos;
+      else
+        troca = rank[j].ultimoMs > rank[i].ultimoMs;
+      if (troca) {
+        BcPerfilRank tmp = rank[i];
+        rank[i] = rank[j];
+        rank[j] = tmp;
+      }
+    }
+  }
+
+  // Copia ate PERFIL_MAX_DESTAQUES (4) e resolve titulo/generos via Cinemeta
+  // apenas quando necessario (no maximo 4 chamadas curtas de 5 s).
+  d->nDestaques = nRank < PERFIL_MAX_DESTAQUES ? nRank : PERFIL_MAX_DESTAQUES;
+  for (i = 0; i < d->nDestaques; i++) {
+    d->destaques[i] = rank[i].dest;
+    if (!strncmp(d->destaques[i].id, "tt", 2) &&
+        (!d->destaques[i].titulo[0] || nGens < 2)) {
+      char *meta = metaprov_meta(rank[i].tipo[0] ? rank[i].tipo : "movie",
+                                 d->destaques[i].id, 5, NULL);
+      if (meta) {
+        const char *mObj = strstr(meta, "\"meta\"");
+        const char *mIni = mObj ? strchr(mObj, '{') : meta;
+        const char *mFim = (mIni && *mIni == '{') ? js_fim(mIni) : NULL;
+        if (mIni && mFim) {
+          if (!d->destaques[i].titulo[0])
+            js_texto(mIni, mFim, "name", d->destaques[i].titulo,
+                     sizeof d->destaques[i].titulo);
+          bcPerfilGenerosDeMeta(mIni, gens, &nGens, d->destaques[i].plays);
+        }
+        free(meta);
+      }
+    }
+    if (!d->destaques[i].titulo[0])
+      snprintf(d->destaques[i].titulo, sizeof d->destaques[i].titulo,
+               "%s", d->destaques[i].id);
+  }
+  free(rank);
+
+  for (i = 0; i < nGens; i++) {
+    for (j = i + 1; j < nGens; j++) {
+      if (gens[j].quantidade > gens[i].quantidade) {
+        BcPerfilGen tmp = gens[i];
+        gens[i] = gens[j];
+        gens[j] = tmp;
+      }
+    }
+  }
+  d->nGeneros = nGens < PERFIL_MAX_GENEROS ? nGens : PERFIL_MAX_GENEROS;
+  for (i = 0; i < d->nGeneros; i++) {
+    snprintf(d->generos[i].nome, sizeof d->generos[i].nome, "%s", gens[i].nome);
+    d->generos[i].quantidade = gens[i].quantidade;
+  }
+
+  for (i = 0; i < d->nDias; i++) if (d->atividade[i]) d->diasAtivosMes++;
+  for (i = mes.tm_mday - 1; i >= 0 && i < d->nDias; i--) {
+    if (!d->atividade[i]) break;
+    d->streakAtual++;
+  }
+  d->parcial = 1;
+  snprintf(d->aviso, sizeof d->aviso,
+           "Resumo mensal do histórico sincronizado na Conta BestCine.");
+  printf("[sync] perfil BestCine (p%d): %d plays (%d filmes, %d eps), %d min, %d destaques\n",
+         perfil, d->plays, d->filmes, d->episodios, d->minutos, d->nDestaques);
+  fflush(stdout);
+  return 1;
 }
 
 void        sync_encerrar(void)    { }

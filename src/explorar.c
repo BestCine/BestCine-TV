@@ -41,6 +41,7 @@
 #include "idiomacod.h"
 #include "layout.h"
 #include "focoprof.h"
+#include "plrui.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -100,8 +101,11 @@ static float tempo, entrada, focoT;
 
 static MapaClimas climas;
 static unsigned climasRev;
-static int clFoco;                    // posicao na grade
-static int clAberto = -1;             // posicao do clima aberto (climas.c[])
+static int exAba;                     // 0 = Generos, 1 = Climas
+static int clFocoAba;                 // 1 = foco na barra de abas Generos | Climas
+static float abaSelAnim, abaFocoAnim;
+static int clFoco;                    // posicao na grade da aba ativa
+static int clAberto = -1;             // posicao em climas.c[] do item aberto
 static int caLinha, caCol[2];         // clima aberto: 0 = descobrir, 1 = vistos
 static int caIdx[2][MAPA_CLIMA_ITENS], caN[2];
 static float caRolar[2];
@@ -297,7 +301,37 @@ static void trocarModo(int m) {
   abrindo = 0;
 }
 
-// --- climas ---------------------------------------------------------------------
+// --- climas e generos -----------------------------------------------------------
+
+// Indices em climas.c[] pertencentes a aba ativa (0 = Generos, 1 = Climas).
+static int climasDaAba(int *idx) {
+  int i, n = 0, querGen = (exAba == 0);
+  for (i = 0; i < climas.n; i++) {
+    if (mapa_clima_eh_genero(climas.c[i].id) == querGen)
+      idx[n++] = i;
+  }
+  return n;
+}
+
+static void trocarAba(int nova) {
+  nova = nova ? 1 : 0;
+  if (nova == exAba) return;
+  exAba = nova;
+  clFoco = 0;
+  entrada = 0.0f;
+  focoT = 0.0f;
+#ifdef NV_TOUCH_UI
+  clRolar = 0.0f;
+  toquerol_limpar(&toqueCl);
+#endif
+}
+
+static void ponteiroAba(int aba, int b) {
+  (void)b;
+  if (modo != MODO_CLIMAS) return;
+  trocarAba(aba);
+  clFocoAba = 0;
+}
 
 static void climaSeparar(void) {
   const MapaClima *c;
@@ -501,20 +535,42 @@ static void subir(void) {
 static int ehOk(SDL_Keycode k) { return k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE; }
 
 static void eventoClimas(SDL_Keycode k) {
+  int idx[MAPA_CLIMA_N], n = climasDaAba(idx);
   int cols = EX_CL_COLS;
 #ifdef NV_TOUCH_UI
   cols = climaColunas();
 #endif
   int col = clFoco % cols;
-  if (climas.n <= 0) { if (k == SDLK_LEFT) sair = 1; else if (k == SDLK_UP) pediuRelogio = 1; return; }
-  if (k == SDLK_LEFT)  { if (col == 0) { sair = 1; return; } clFoco--; }
-  else if (k == SDLK_RIGHT) { if (col < cols - 1 && clFoco + 1 < climas.n) clFoco++; }
-  else if (k == SDLK_UP)    { if (clFoco >= cols) clFoco -= cols; else if (ajustes_menu_topo()) sair = 1; else pediuRelogio = 1; }
-  else if (k == SDLK_DOWN)  {
-    if (clFoco + cols < climas.n) clFoco += cols;
-    else if ((clFoco / cols) < (climas.n - 1) / cols) clFoco = climas.n - 1;
+  if (clFocoAba) {
+    if (k == SDLK_LEFT) {
+      if (exAba > 0) trocarAba(0);
+      else { sair = 1; return; }
+    } else if (k == SDLK_RIGHT) {
+      if (exAba == 0) trocarAba(1);
+    } else if (k == SDLK_DOWN) {
+      if (n > 0) { clFocoAba = 0; if (clFoco >= n) clFoco = 0; }
+    } else if (k == SDLK_UP) {
+      if (ajustes_menu_topo()) sair = 1; else pediuRelogio = 1;
+      return;
+    } else if (ehOk(k)) {
+      trocarAba(!exAba);
+    } else return;
+    focoT = 0.0f;
+    return;
   }
-  else if (ehOk(k)) { abrirClima(clFoco); return; }
+  if (n <= 0) {
+    if (k == SDLK_LEFT) sair = 1;
+    else if (k == SDLK_UP) clFocoAba = 1;
+    return;
+  }
+  if (k == SDLK_LEFT)  { if (col == 0) { sair = 1; return; } clFoco--; }
+  else if (k == SDLK_RIGHT) { if (col < cols - 1 && clFoco + 1 < n) clFoco++; }
+  else if (k == SDLK_UP)    { if (clFoco >= cols) clFoco -= cols; else clFocoAba = 1; }
+  else if (k == SDLK_DOWN)  {
+    if (clFoco + cols < n) clFoco += cols;
+    else if ((clFoco / cols) < (n - 1) / cols) clFoco = n - 1;
+  }
+  else if (ehOk(k)) { if (clFoco >= 0 && clFoco < n) abrirClima(idx[clFoco]); return; }
   else return;
   focoT = 0.0f;
 }
@@ -593,7 +649,13 @@ void explorar_evento(const SDL_Event *e) {
   if (k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_BACKSPACE || k == SDLK_DELETE) {
     if (e->key.repeat) return;
     if (modo == MODO_VIZ) subir();
-    else if (modo == MODO_CLIMA) { clFoco = clAberto >= 0 ? clAberto : 0; trocarModo(MODO_CLIMAS); }
+    else if (modo == MODO_CLIMA) {
+      int idx[MAPA_CLIMA_N], n = climasDaAba(idx), p = 0;
+      for (int i = 0; i < n; i++) if (idx[i] == clAberto) { p = i; break; }
+      clFoco = p;
+      clFocoAba = 0;
+      trocarModo(MODO_CLIMAS);
+    }
     else sair = 1;
     return;
   }
@@ -608,8 +670,11 @@ void explorar_evento(const SDL_Event *e) {
 // de sempre (abrir clima, puxar o fio, descer pela toca). So zera a animacao
 // do foco quando ele de fato troca.
 static void ponteiroClimas(int i, int b) {
+  int idx[MAPA_CLIMA_N], n = climasDaAba(idx);
   (void)b;
-  if (modo != MODO_CLIMAS || i < 0 || i >= climas.n || i == clFoco) return;
+  if (modo != MODO_CLIMAS || i < 0 || i >= n) return;
+  if (i == clFoco && !clFocoAba) return;
+  clFocoAba = 0;
   clFoco = i; focoT = 0.0f;
 }
 static void ponteiroClima(int linha, int col) {
@@ -670,17 +735,35 @@ static void desenharDica(const char *s) {
   txt_desenhar(l, EX_DIR - l.w, EX_DICA_Y);
 }
 
-static void desenharTitulo(const char *sub) {
+static float desenharAbasExplorar(float a) {
+  static const char *const rot[2] = { "Gêneros", "Climas" };
+  static const int cont[2] = { -1, -1 };
+  float w = plrui_seg(rot, cont, 2, abaSelAnim, abaFocoAnim, -1.0f, 0.0f, a);
+  float xSeg = EX_DIR - w, ySeg = 114.0f, xItem = xSeg + 5.0f;
+  plrui_seg(rot, cont, 2, abaSelAnim, abaFocoAnim, xSeg, ySeg, a);
+  for (int i = 0; i < 2; i++) {
+    float iw = (float)txt_largura(TXT_ILHA_SEG, i18n(rot[i])) + 40.0f;
+    ponteiro_alvo(xItem, ySeg + 5.0f, iw, 44.0f, NULL, ponteiroAba, i, 0);
+    xItem += iw + 4.0f;
+  }
+  return w;
+}
+
+static void desenharTituloLarg(const char *sub, float maxSubW) {
   float x = ajustes_conteudo_x();
   // Layout Dinamica: o nome da tela esta na pilula da barra (menu.h).
   if (!menu_pilula_titulo()) {
     TxtLinha t = txt_linha(TXT_TITULO2, i18n("Explorar"), 246, 246, 248, 255);
     txt_desenhar(t, x, 54.0f);
   }
-  if (sub && sub[0]) {
-    TxtLinha s = txt_linha_corta(TXT_BODY, sub, 180, 184, 198, 255, EX_DIR - x);
+  if (sub && sub[0] && maxSubW > 80.0f) {
+    TxtLinha s = txt_linha_corta(TXT_BODY, sub, 180, 184, 198, 255, maxSubW);
     txt_desenhar(s, x, 128.0f);
   }
+}
+
+static void desenharTitulo(const char *sub) {
+  desenharTituloLarg(sub, EX_DIR - ajustes_conteudo_x());
 }
 
 // --- desenho: grade de climas ----------------------------------------------------
@@ -688,10 +771,11 @@ static void desenharTitulo(const char *sub) {
 #ifdef NV_TOUCH_UI
 static int climaColunas(void) {
   if (!telefoneui_ativo()) return EX_CL_COLS;
+  int idx[MAPA_CLIMA_N], nAba = climasDaAba(idx);
   int cols=NV_TELA_H > NV_TELA_W ? 2 : 3;
   float maior=0;
-  for(int i=0;i<climas.n;i++) for(int descricao=0;descricao<2;descricao++) {
-    const char *p=i18n(descricao ? mapa_clima_descricao(climas.c[i].id) : mapa_clima_nome(climas.c[i].id));
+  for(int i=0;i<nAba;i++) for(int descricao=0;descricao<2;descricao++) {
+    const char *p=i18n(descricao ? mapa_clima_descricao(climas.c[idx[i]].id) : mapa_clima_nome(climas.c[idx[i]].id));
     while(*p) {
       if(*p==' ' || *p=='\n') { p++; continue; }
       char palavra[128]; size_t n=txt_token_tam(p);
@@ -765,50 +849,61 @@ static float climaConteudoTelefone(const MapaClima *c, float x, float y, float w
       afinidadeH=climaBlocoTelefone(TXT_HEADLINE,s,tr,tg,tb,x,y+8,w,48,a);y+=8+afinidadeH;
     }
   } else {
-    contagemH=climaBlocoTelefone(TXT_HEADLINE,"Nada deste clima no seu catálogo ainda",150,154,168,x,y,w,48,a);
+    contagemH=climaBlocoTelefone(TXT_HEADLINE,
+      mapa_clima_eh_genero(c->id) ? "Nada deste gênero no seu catálogo ainda" : "Nada deste clima no seu catálogo ainda",
+      150,154,168,x,y,w,48,a);
     y+=contagemH;
   }
   return y-inicio;
 }
 
-static int climaGradeTelefone(GfxRect *cards) {
-  int cols=climaColunas(), linhas=(climas.n+cols-1)/cols;
+static int climaGradeTelefone(GfxRect *cards, int *idx) {
+  int nAba = climasDaAba(idx);
+  int cols=climaColunas(), linhas=(nAba+cols-1)/cols;
   float x=ajustes_conteudo_x(), w=(EX_DIR-x-EX_CL_GAP*(cols-1))/cols, y=EX_CL_TOPO;
   for(int l=0;l<linhas;l++) {
     float h=384;
-    for(int c=0;c<cols && l*cols+c<climas.n;c++)
-      h=fmaxf(h,48+climaConteudoTelefone(&climas.c[l*cols+c],0,0,w-48,0));
-    for(int c=0;c<cols && l*cols+c<climas.n;c++)
+    for(int c=0;c<cols && l*cols+c<nAba;c++)
+      h=fmaxf(h,48+climaConteudoTelefone(&climas.c[idx[l*cols+c]],0,0,w-48,0));
+    for(int c=0;c<cols && l*cols+c<nAba;c++)
       cards[l*cols+c]=(GfxRect){x+c*(w+EX_CL_GAP),y,w,h};
     y+=h+EX_CL_GAP;
   }
-  return climas.n;
+  return nAba;
 }
 
 static void climasRetomarFoco(void) {
-  if (toquerol_livre(&toqueCl) && telefoneui_ativo() && climas.n>0) {
-    GfxRect cards[MAPA_CLIMA_N]; climaGradeTelefone(cards);
-    int cols=climaColunas(), col=clFoco%cols, escolhido=clFoco;
-    float melhor=1e9f, centro=(EX_CL_TOPO+NV_TELA_H-80)*.5f;
-    for(int i=col;i<climas.n;i+=cols) {
-      float d=fabsf(cards[i].y-clRolar+cards[i].h*.5f-centro);
-      if(d<melhor) { melhor=d; escolhido=i; }
+  int idx[MAPA_CLIMA_N];
+  if (toquerol_livre(&toqueCl) && telefoneui_ativo()) {
+    GfxRect cards[MAPA_CLIMA_N]; int n=climaGradeTelefone(cards, idx);
+    if (n > 0) {
+      int cols=climaColunas(), col=clFoco%cols, escolhido=clFoco;
+      float melhor=1e9f, centro=(EX_CL_TOPO+NV_TELA_H-80)*.5f;
+      for(int i=col;i<n;i+=cols) {
+        float d=fabsf(cards[i].y-clRolar+cards[i].h*.5f-centro);
+        if(d<melhor) { melhor=d; escolhido=i; }
+      }
+      clFoco=escolhido;
     }
-    clFoco=escolhido;
   }
   toquerol_limpar(&toqueCl);
 }
 
 static void desenharClimasTelefone(void) {
-  GfxRect cards[MAPA_CLIMA_N]; int n=climaGradeTelefone(cards);
+  GfxRect cards[MAPA_CLIMA_N]; int idx[MAPA_CLIMA_N]; int n=climaGradeTelefone(cards, idx);
   float x=ajustes_conteudo_x(), baixo=NV_TELA_H-80;
-  desenharTitulo(i18n("Escolha um clima e puxe o fio de uma história"));
+  float segW=desenharAbasExplorar(1.0f);
+  desenharTituloLarg(i18n(exAba == 0 ? "Escolha um gênero para explorar filmes e séries"
+                                     : "Escolha um clima e puxe o fio de uma história"),
+                     EX_DIR - x - segW - 24.0f);
   if(n<=0 || cat_n()<=0) {
-    txt_bloco(TXT_TITULO3,i18n("Os climas aparecem quando o catálogo carregar"),236,238,244,x,500,EX_DIR-x,58,1,0);
+    txt_bloco(TXT_TITULO3,i18n(exAba == 0 ? "Os gêneros aparecem quando o catálogo carregar"
+                                          : "Os climas aparecem quando o catálogo carregar"),
+              236,238,244,x,500,EX_DIR-x,58,1,0);
     return;
   }
   float max=fmaxf(0,cards[n-1].y+cards[n-1].h-baixo);
-  if(!toquerol_livre(&toqueCl) && clFoco>=0 && clFoco<n) {
+  if(!toquerol_livre(&toqueCl) && !clFocoAba && clFoco>=0 && clFoco<n) {
     if(cards[clFoco].y-clRolar<EX_CL_TOPO)clRolar=cards[clFoco].y-EX_CL_TOPO;
     if(cards[clFoco].y+cards[clFoco].h-clRolar>baixo)clRolar=cards[clFoco].y+cards[clFoco].h-baixo;
   }
@@ -818,14 +913,14 @@ static void desenharClimasTelefone(void) {
   gfx_recorte(x-10,EX_CL_TOPO-10,EX_DIR-x+20,baixo-EX_CL_TOPO+10);
   for(int i=0;i<n;i++) {
     float e=ajustes_animacoes_reduzidas() ? 1 : suave((entrada-.04f*i)/.45f);
-    float f=i==clFoco ? focoT : 0;
+    float f=(!clFocoAba && i==clFoco) ? focoT : 0;
     GfxRect r=cards[i]; r.y+=18*(1-e)-clRolar;
     if(e<=.01f || r.y+r.h<EX_CL_TOPO-10 || r.y>=baixo)continue;
     float y0=fmaxf(r.y,EX_CL_TOPO-10), y1=fminf(r.y+r.h,baixo);
     if(y1>y0)ponteiro_alvo(r.x,y0,r.w,y1-y0,ponteiroClimas,NULL,i,0);
-    if(i==clFoco)r=crescer(r,.03f*f);
+    if(!clFocoAba && i==clFoco)r=crescer(r,.03f*f);
     painelComFoco(r,18/r.h,f,e);
-    climaConteudoTelefone(&climas.c[i],r.x+24,r.y+24,r.w-48,e);
+    climaConteudoTelefone(&climas.c[idx[i]],r.x+24,r.y+24,r.w-48,e);
   }
   gfx_sem_recorte();
 }
@@ -835,41 +930,51 @@ static void desenharClimas(void) {
 #ifdef NV_TOUCH_UI
   if(telefoneui_ativo()) { desenharClimasTelefone(); return; }
 #endif
+  int idx[MAPA_CLIMA_N], n = climasDaAba(idx);
   float x0 = ajustes_conteudo_x();
   float w = (EX_DIR - x0 - EX_CL_GAP * (EX_CL_COLS - 1)) / EX_CL_COLS;
+  float segW;
   int i, tr, tg, tb;
   tintaAcento(&tr, &tg, &tb);
-  desenharTitulo(i18n("Escolha um clima e puxe o fio de uma história"));
-  if (climas.n <= 0 || cat_n() <= 0) {
-    TxtLinha v = txt_linha(TXT_TITULO3, i18n("Os climas aparecem quando o catálogo carregar"), 236, 238, 244, 255);
+  segW = desenharAbasExplorar(1.0f);
+  desenharTituloLarg(i18n(exAba == 0 ? "Escolha um gênero para explorar filmes e séries"
+                                     : "Escolha um clima e puxe o fio de uma história"),
+                     EX_DIR - x0 - segW - 24.0f);
+  if (n <= 0 || cat_n() <= 0) {
+    TxtLinha v = txt_linha(TXT_TITULO3, i18n(exAba == 0 ? "Os gêneros aparecem quando o catálogo carregar"
+                                                        : "Os climas aparecem quando o catálogo carregar"),
+                           236, 238, 244, 255);
     txt_desenhar(v, (NV_TELA_W - v.w) * 0.5f, 500.0f);
     return;
   }
-  for (i = 0; i < climas.n; i++) {
-    const MapaClima *c = &climas.c[i];
+  for (i = 0; i < n; i++) {
+    const MapaClima *c = &climas.c[idx[i]];
     int col = i % EX_CL_COLS, lin = i / EX_CL_COLS, k;
     float e = ajustes_animacoes_reduzidas() ? 1.0f : suave((entrada - 0.04f * (float)i) / 0.45f);
-    float f = i == clFoco ? focoT : 0.0f, a = e;
+    float f = (!clFocoAba && i == clFoco) ? focoT : 0.0f, a = e;
     GfxRect r = { x0 + col * (w + EX_CL_GAP), EX_CL_TOPO + lin * (EX_CL_H + EX_CL_GAP) + 18.0f * (1.0f - e), w, EX_CL_H };
     float raio = 18.0f / EX_CL_H, ty;
     char s[96];
     if (a <= 0.01f) continue;
     ponteiro_alvo(r.x, r.y, r.w, r.h, ponteiroClimas, NULL, i, 0);
-    if (i == clFoco) r = crescer(r, 0.03f * f);
+    if (!clFocoAba && i == clFoco) r = crescer(r, 0.03f * f);
     painelComFoco(r, raio, f, a);
     ty = r.y + 20.0f;
     ty += txt_bloco_corta(TXT_HEADLINE, i18n(mapa_clima_nome(c->id)), 246, 246, 248, r.x + 24.0f, ty,
                           r.w - 48.0f, 40.0f, a, 2) + 8.0f;
     { TxtLinha d = txt_linha_corta(TXT_CAPTION2, i18n(mapa_clima_descricao(c->id)), 186, 190, 202, 255, r.w - 48.0f);
       txt_desenhar_alpha(d, r.x + 24.0f, ty, a); }
-    // Tres cartazes do clima, em leque, embaixo a esquerda; os numeros na
+    // Tres cartazes do genero/clima, em leque, embaixo a esquerda; os numeros na
     // coluna que sobra a direita.
     for (k = 0; k < c->n && k < 3; k++) {
       GfxRect p = { r.x + 24.0f + 34.0f * (float)k, r.y + r.h - 20.0f - 78.0f, 52.0f, 78.0f };
       cartaz(&c->itens[k], p, 0.0f, a);
     }
     if (c->n == 0) {
-      TxtLinha l = txt_linha_corta(TXT_CAPTION2, i18n("Nada deste clima no seu catálogo ainda"), 150, 154, 168, 255, r.w - 48.0f);
+      TxtLinha l = txt_linha_corta(TXT_CAPTION2,
+                                   i18n(exAba == 0 ? "Nada deste gênero no seu catálogo ainda"
+                                                   : "Nada deste clima no seu catálogo ainda"),
+                                   150, 154, 168, 255, r.w - 48.0f);
       txt_desenhar_alpha(l, r.x + 24.0f, r.y + r.h - 50.0f, a);
     } else {
       float rx = r.x + r.w - 24.0f, ry = r.y + r.h - 20.0f;
@@ -886,7 +991,8 @@ static void desenharClimas(void) {
       }
     }
   }
-  desenharDica(i18n("Setas   Escolher um clima   ·   OK   Abrir"));
+  desenharDica(i18n(exAba == 0 ? "Setas   Escolher um gênero   ·   OK   Abrir"
+                               : "Setas   Escolher um clima   ·   OK   Abrir"));
 }
 
 // --- desenho: clima aberto -------------------------------------------------------
@@ -933,10 +1039,12 @@ static void desenharClima(void) {
   const MapaClima *c;
   float x0 = ajustes_conteudo_x(), a = ajustes_animacoes_reduzidas() ? 1.0f : suave(entrada / 0.4f), caBase = 262.0f;
   char s[120];
+  int ehGen;
   if (clAberto < 0 || clAberto >= climas.n) return;
   c = &climas.c[clAberto];
+  ehGen = mapa_clima_eh_genero(c->id);
   desenharTitulo(NULL);
-  rotuloEspacado(i18n("CLIMA"), x0, 140.0f, a);
+  rotuloEspacado(i18n(ehGen ? "GÊNERO" : "CLIMA"), x0, 140.0f, a);
 #ifdef NV_TOUCH_UI
   if (telefoneui_ativo()) {
     float y = 168, w = EX_DIR - x0;
@@ -956,14 +1064,16 @@ static void desenharClima(void) {
     txt_desenhar_alpha(l, EX_DIR - l.w, 150.0f, pulso * a);
   }
   if (c->n == 0) {
+    const char *vazio = ehGen ? "Nada deste gênero no seu catálogo ainda"
+                              : "Nada deste clima no seu catálogo ainda";
 #ifdef NV_TOUCH_UI
     if (telefoneui_ativo()) {
-      txt_bloco_corta(TXT_TITULO3, i18n("Nada deste clima no seu catálogo ainda"), 236, 238, 244,
+      txt_bloco_corta(TXT_TITULO3, i18n(vazio), 236, 238, 244,
                       x0, 520, EX_DIR - x0, 56, a, 0);
     } else
 #endif
     {
-    TxtLinha v = txt_linha(TXT_TITULO3, i18n("Nada deste clima no seu catálogo ainda"), 236, 238, 244, 255);
+    TxtLinha v = txt_linha(TXT_TITULO3, i18n(vazio), 236, 238, 244, 255);
     txt_desenhar_alpha(v, (NV_TELA_W - v.w) * 0.5f, 520.0f, a);
     }
   }
@@ -978,7 +1088,8 @@ static void desenharClima(void) {
     rotuloEspacado(s, x0, y, a);
     fileiraClima(1, y + 38.0f, caN[0] > 0 ? EX_CB_W : EX_CA_W, caN[0] > 0 ? EX_CB_H : EX_CA_H, a);
   }
-  desenharDica(i18n("OK   Puxar o fio   ·   Voltar   Climas"));
+  desenharDica(i18n(ehGen ? "OK   Puxar o fio   ·   Voltar   Gêneros"
+                          : "OK   Puxar o fio   ·   Voltar   Climas"));
 }
 
 // --- desenho: vizinhanca --------------------------------------------------------
@@ -1325,12 +1436,15 @@ static void desenharClimaTelefone(void) {
   float anterior=telefoneComecar(),a=ajustes_animacoes_reduzidas()?1:suave(entrada/.4f);
   const MapaClima *c=&climas.c[clAberto];
   float x=exPlano.x,y=exPlano.topo-exPagina,pw=telefoneClimaPasso()-EX_CAR_GAP,ph=pw*1.5f;
+  int ehGen = mapa_clima_eh_genero(c->id);
   telefoneRecorte(x,exPlano.topo,exPlano.w,exPlano.baixo-exPlano.topo);
-  y+=telefoneTexto("CLIMA",x,y,exPlano.w,a,170,176,196)+12;
+  y+=telefoneTexto(ehGen ? "GÊNERO" : "CLIMA",x,y,exPlano.w,a,170,176,196)+12;
   y+=climaBlocoTelefone(TXT_TITULO3,mapa_clima_nome(c->id),246,246,248,x,y,exPlano.w,58,a)+8;
   y+=telefoneTexto(mapa_clima_descricao(c->id),x,y,exPlano.w,a,186,190,202)+32;
   if(c->carregando)y+=telefoneTexto("Buscando mais títulos…",x,y,exPlano.w,a,170,176,196)+16;
-  if(!exPlano.n)climaBlocoTelefone(TXT_TITULO3,"Nada deste clima no seu catálogo ainda",236,238,244,x,y,exPlano.w,58,a);
+  if(!exPlano.n)climaBlocoTelefone(TXT_TITULO3,ehGen ? "Nada deste gênero no seu catálogo ainda"
+                                                     : "Nada deste clima no seu catálogo ainda",
+                                   236,238,244,x,y,exPlano.w,58,a);
   gfx_sem_recorte();
   for(int l=0;l<2;l++)if(caN[l]>0) {
     char s[120];snprintf(s,sizeof s,"%s   ·   %d",i18n(l ? "VOCÊ JÁ VIU" : "PARA DESCOBRIR"),caN[l]);
@@ -1436,6 +1550,10 @@ void explorar_iniciar(void) {
   tempo = 0.0f;
   memset(&climas, 0, sizeof climas);
   climasRev = 0;
+  exAba = 0;
+  clFocoAba = 0;
+  abaSelAnim = 0.0f;
+  abaFocoAnim = 0.0f;
   clFoco = 0;
   clAberto = -1;
   nTrilha = 0;
@@ -1467,7 +1585,8 @@ void explorar_atualizar(float dt, Uint32 agora) {
     if(telefoneui_ativo() && modo!=MODO_VIZ)
       ponteiro_cancelar_alvo(modo==MODO_CLIMAS ? ponteiroClimas : ponteiroClima);
 #endif
-    if (clFoco >= climas.n) clFoco = climas.n > 0 ? climas.n - 1 : 0;
+    { int idx[MAPA_CLIMA_N], nAba = climasDaAba(idx);
+      if (clFoco >= nAba) clFoco = nAba > 0 ? nAba - 1 : 0; }
     // O /discover do clima aberto chegou: as fileiras crescem, o foco fica.
     climaSeparar();
   }
@@ -1481,6 +1600,8 @@ void explorar_atualizar(float dt, Uint32 agora) {
   entrada += dt;
   if (reduzida) entrada = 10.0f;
   focoT = reduzida ? 1.0f : anim_mola(focoT, 1.0f, dt, 14.0f);
+  abaSelAnim = reduzida ? (float)exAba : anim_mola(abaSelAnim, (float)exAba, dt, 14.0f);
+  abaFocoAnim = reduzida ? (clFocoAba ? 1.0f : 0.0f) : anim_mola(abaFocoAnim, clFocoAba ? 1.0f : 0.0f, dt, 14.0f);
   if (abrindo && !desc_titulo_buscando()) abrindo = 0;
   // Rolagem das fileiras do clima: o cartaz em foco sempre inteiro na tela.
   if (modo == MODO_CLIMA) {
@@ -1544,10 +1665,17 @@ void explorar_a11y(char *dst, size_t cap) {
     ultGer = ger;
     ultClima = -1;
   }
-  if (modo == MODO_CLIMAS && clFoco >= 0 && clFoco < climas.n) {
+  if (modo == MODO_CLIMAS) {
+    int idx[MAPA_CLIMA_N], nAba = climasDaAba(idx);
     ultClima = -1;
-    snprintf(dst, cap, "%s, %d de %d", i18n(mapa_clima_nome(climas.c[clFoco].id)), clFoco + 1, climas.n);
-    return;
+    if (clFocoAba) {
+      snprintf(dst, cap, "%s", i18n(exAba == 0 ? "Gêneros" : "Climas"));
+      return;
+    }
+    if (clFoco >= 0 && clFoco < nAba) {
+      snprintf(dst, cap, "%s, %d de %d", i18n(mapa_clima_nome(climas.c[idx[clFoco]].id)), clFoco + 1, nAba);
+      return;
+    }
   }
   if (modo == MODO_CLIMA && clAberto >= 0 && clAberto < climas.n && caN[caLinha] > 0) {
     int col = caCol[caLinha];

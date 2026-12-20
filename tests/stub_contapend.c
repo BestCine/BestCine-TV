@@ -95,3 +95,15 @@ WEAK char *nuvem_addon_alternar(const char *query, int enabled, const char *bear
   if (status) *status = 503;
   return NULL;
 }
+#include "progresso.h"
+WEAK int prog_ler(ProgRegistro *saida, int max) { (void)saida; (void)max; return 0; }
+WEAK void prog_content_id(char *dst, unsigned n, const char *imdb, int *t, int *e) {
+  if (t) *t = 0;
+  if (e) *e = 0;
+  if (dst && n) snprintf(dst, n, "%s", imdb ? imdb : "");
+}
+WEAK char *metaprov_meta(const char *tipo, const char *id, int seg, int *prov) {
+  (void)tipo; (void)id; (void)seg;
+  if (prov) *prov = -1;
+  return NULL;
+}

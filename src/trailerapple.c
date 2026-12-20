@@ -185,16 +185,28 @@ static int montarReduzido(const char *imdb, int teto, char *saida, unsigned tam)
     uri[strcspn(uri, "\r\n")] = 0;
     if (uri[0] == '#' || strncmp(uri, "http", 4)) continue;
     // Guarda a menor variante valida como reserva se todas ultrapassarem o teto.
+    // No Android TV, prioriza sempre variantes com audio AAC (mp4a) sobre AC-3/EC-3
+    // para evitar trailers mudos em aparelhos sem passthrough Dolby.
+#ifdef NV_ANDROID
+    if (!fallbackW || (aac && !fallbackAac) ||
+        (aac == fallbackAac && (w < fallbackW || (w == fallbackW && avc && !fallbackAvc)))) {
+#else
     if (!fallbackW || w < fallbackW ||
         (w == fallbackW && ((avc && !fallbackAvc) || (avc == fallbackAvc && aac && !fallbackAac)))) {
+#endif
       fallbackW = w; fallbackAvc = avc; fallbackAac = aac;
       snprintf(fallbackInf, sizeof fallbackInf, "%s", linha);
       snprintf(fallbackUri, sizeof fallbackUri, "%s", uri);
       snprintf(fallbackAudio, sizeof fallbackAudio, "%s", aud);
     }
     if (maxW && w > maxW) continue;
+#ifdef NV_ANDROID
+    if ((aac && !melhorAac) ||
+        (aac == melhorAac && (w > melhorW || (w == melhorW && avc && !melhorAvc)))) {
+#else
     if (w > melhorW ||
         (w == melhorW && ((avc && !melhorAvc) || (avc == melhorAvc && aac && !melhorAac)))) {
+#endif
       melhorW = w; melhorAvc = avc; melhorAac = aac;
       snprintf(melhorInf, sizeof melhorInf, "%s", linha);
       snprintf(melhorUri, sizeof melhorUri, "%s", uri);
@@ -209,16 +221,32 @@ static int montarReduzido(const char *imdb, int teto, char *saida, unsigned tam)
   }
   if (!melhorW) { fclose(f); return 0; }
   // Passo 2: escrever o reduzido com o grupo de audio da variante.
+  // Prefere a faixa DEFAULT=YES (sem audiodescricao) para que o player sempre
+  // selecione o audio principal automaticamente.
   g = fopen(cr, "w");
   if (!g) { fclose(f); return 0; }
   fprintf(g, "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n");
-  rewind(f);
-  while (fgets(linha, sizeof linha, f)) {
-    char grp[128];
-    if (strncmp(linha, "#EXT-X-MEDIA:", 13)) continue;
-    if (!strstr(linha, "TYPE=AUDIO")) continue;
-    atributo(linha, "GROUP-ID", grp, sizeof grp);
-    if (melhorAudio[0] && !strcmp(grp, melhorAudio)) { fputs(linha, g); break; }
+  if (melhorAudio[0]) {
+    char audLinha[2048] = "";
+    int audPrio = 0; // 1 = qualquer, 2 = sem AD, 3 = DEFAULT=YES sem AD
+    rewind(f);
+    while (fgets(linha, sizeof linha, f)) {
+      char grp[128];
+      int prio;
+      if (strncmp(linha, "#EXT-X-MEDIA:", 13)) continue;
+      if (!strstr(linha, "TYPE=AUDIO")) continue;
+      atributo(linha, "GROUP-ID", grp, sizeof grp);
+      if (strcmp(grp, melhorAudio)) continue;
+      if (strstr(linha, "describes-video")) prio = 1;
+      else if (strstr(linha, "DEFAULT=YES")) prio = 3;
+      else prio = 2;
+      if (prio > audPrio) {
+        audPrio = prio;
+        snprintf(audLinha, sizeof audLinha, "%s", linha);
+        if (audPrio == 3) break;
+      }
+    }
+    if (audLinha[0]) fputs(audLinha, g);
   }
   fputs(melhorInf, g);
   fprintf(g, "%s\n", melhorUri);
@@ -264,8 +292,10 @@ static int montarReduzido(const char *imdb, int teto, char *saida, unsigned tam)
 // seria refazer justamente o que o motor da Samsung erra).
 static int varianteMidia(const char *master, int teto, char *dst, unsigned tam) {
   const char *p = master;
-  char melhorUri[1024] = "";
+  char melhorUri[1024] = "", fallbackUri[1024] = "";
   int melhorW = 0, melhorAvc = 0;
+  int fallbackW = 0, fallbackAvc = 0;
+  int maxW = teto ? (teto >= 1080 ? 1920 : teto >= 720 ? 1280 : 864) : 0;
   if (!master) return 0;
   while ((p = strstr(p, "#EXT-X-STREAM-INF:")) != NULL) {
     char linha[2048], res[32], cod[128], uri[1024];
@@ -288,12 +318,21 @@ static int varianteMidia(const char *master, int teto, char *dst, unsigned tam) 
     w = atoi(res);
     if (w <= 0 || strncmp(uri, "http", 4)) continue;
     if (strstr(cod, "dvh1") || strstr(cod, "dvhe")) continue;
-    if (teto && w > (teto >= 1080 ? 1920 : teto >= 720 ? 1280 : 864)) continue;
     avc = strstr(cod, "avc1") != NULL;
+    // Reserva caso todas as variantes passem do teto (prefere avc1 e menor largura).
+    if (!fallbackW || (avc && !fallbackAvc) || (avc == fallbackAvc && w < fallbackW)) {
+      fallbackW = w; fallbackAvc = avc;
+      snprintf(fallbackUri, sizeof fallbackUri, "%s", uri);
+    }
+    if (maxW && w > maxW) continue;
     if ((avc && !melhorAvc) || (avc == melhorAvc && w > melhorW)) {
       melhorW = w; melhorAvc = avc;
       snprintf(melhorUri, sizeof melhorUri, "%s", uri);
     }
+  }
+  if (!melhorW && fallbackW) {
+    melhorW = fallbackW; melhorAvc = fallbackAvc;
+    snprintf(melhorUri, sizeof melhorUri, "%s", fallbackUri);
   }
   if (!melhorW) return 0;
   snprintf(dst, tam, "%s", melhorUri);

@@ -214,6 +214,13 @@ long sync_copia_quando(void);
 // (servidor fora); 2 = o servidor falhou e nao ha copia neste aparelho.
 int  sync_addons_fora(void);
 
+struct PerfilDados;
+// Monta o snapshot mensal de "Perfil e Estatisticas" usando o sync nativo da
+// Conta BestCine (vistos + progresso sincronizados + progresso local) quando
+// nem Trakt nem Simkl estao conectados. Bloqueia (chamar de worker).
+int sync_perfil_bestcine(int perfil, const char *nome, const char *email,
+                         const char *avatar, struct PerfilDados *saida);
+
 void sync_encerrar(void);
 
 #endif

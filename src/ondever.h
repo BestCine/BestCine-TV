@@ -68,6 +68,10 @@ int  ondever_casa(const char *servico, const char *app);
 // Para o teste e para o .tpk: acrescenta um app instalado a lista.
 void ondever_app_visto(const char *id, const char *nome);
 void ondever_apps_limpar(void);
+#ifdef NV_TPK
+// Abre um video do YouTube no app nativo da TV Samsung (via Apps.cs / AppControl).
+int  ondever_tpk_abrir_youtube(const char *videoId);
+#endif
 
 // Offline parser and request state; no title deep links are implied.
 int ondever_extrair(const char *json, const char *country, OndeVer *out, int capacity);

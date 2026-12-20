@@ -59,6 +59,7 @@ typedef struct PerfilDados {
   int anoCompleto;
   int streakCompleto;
   char aviso[160];
+  char fonte[32];            // origem explicita (ex.: "BestCine"); vazio usa Trakt/Simkl
 } PerfilDados;
 
 #endif

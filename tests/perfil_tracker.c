@@ -8,11 +8,12 @@
 #define sessao_logada teste_sessao_logada
 #define sessao_usuario teste_sessao_usuario
 #define perfis_ativo teste_perfis_ativo
+#define sync_perfil_bestcine teste_sync_perfil_bestcine
 #include "../src/app.c"
 #include "stub_m3u.h"
 #include <assert.h>
 
-static int tkLigado, skLigado, tkOk, skOk, tkChamadas, skChamadas;
+static int tkLigado, skLigado, tkOk, skOk, bcOk, tkChamadas, skChamadas, bcChamadas;
 static int perfilAtual = 1;
 static const char *contaAtual = "conta-teste";
 unsigned long long simklauth_credencial_copiar(char *dst, size_t tam) {
@@ -33,15 +34,39 @@ int teste_simkl_perfil(PerfilDados *d) {
   snprintf(d->nome, sizeof d->nome, "Simkl");
   return skOk;
 }
+int teste_sync_perfil_bestcine(int perfil, const char *nome, const char *email,
+                               const char *avatar, struct PerfilDados *d) {
+  (void)perfil; (void)email; (void)avatar;
+  bcChamadas++;
+  snprintf(d->nome, sizeof d->nome, "%s", nome && nome[0] ? nome : "BestCine");
+  snprintf(d->fonte, sizeof d->fonte, "BestCine");
+  return bcOk;
+}
 
 static void consultar(int tk, int sk, int okTk, int okSk, int antigo) {
   PerfilPedido *p = calloc(1, sizeof *p);
   assert(p);
-  tkLigado=tk; skLigado=sk; tkOk=okTk; skOk=okSk;
-  tkChamadas=skChamadas=0;
+  tkLigado=tk; skLigado=sk; tkOk=okTk; skOk=okSk; bcOk=0;
+  tkChamadas=skChamadas=bcChamadas=0;
   p->geracao=atomic_load(&perfilGeracao) - (unsigned)antigo;
   p->perfil=1;
   snprintf(p->conta, sizeof p->conta, "conta-teste");
+  memset(&perfilPendente, 0, sizeof perfilPendente);
+  perfilSucesso=0;
+  atomic_store(&perfilCarga, 1);
+  carregarPerfil(p);
+}
+
+static void consultarBestCine(int tk, int sk, int okTk, int okSk, int okBc) {
+  PerfilPedido *p = calloc(1, sizeof *p);
+  assert(p);
+  tkLigado=tk; skLigado=sk; tkOk=okTk; skOk=okSk; bcOk=okBc;
+  tkChamadas=skChamadas=bcChamadas=0;
+  p->geracao=atomic_load(&perfilGeracao);
+  p->perfil=1;
+  p->bcAtiva=1;
+  snprintf(p->conta, sizeof p->conta, "conta-teste");
+  snprintf(p->bcNome, sizeof p->bcNome, "Gabriel");
   memset(&perfilPendente, 0, sizeof perfilPendente);
   perfilSucesso=0;
   atomic_store(&perfilCarga, 1);
@@ -70,6 +95,12 @@ int main(void) {
   perfilAtual=1; contaAtual="outra-conta";
   consultar(0, 1, 0, 1, 0);
   assert(!perfilSucesso && !perfilPendente.nome[0]);
+  contaAtual="conta-teste";
+  consultarBestCine(0, 0, 0, 0, 1);
+  assert(!tkChamadas && !skChamadas && bcChamadas == 1 && perfilSucesso);
+  assert(!strcmp(perfilPendente.nome, "Gabriel") && !strcmp(perfilPendente.fonte, "BestCine"));
+  consultarBestCine(1, 0, 1, 0, 1);
+  assert(tkChamadas == 1 && !bcChamadas && perfilSucesso && !strcmp(perfilPendente.nome, "Trakt"));
   puts("PASS: perfil_tracker (prioridade, fallback, falhas e resposta obsoleta)");
   return 0;
 }

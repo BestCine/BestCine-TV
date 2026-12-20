@@ -438,6 +438,13 @@ void nv_tpk_apps_registrar(FnSemArg listar, FnTexto abrir, FnTexto loja) {
 }
 __attribute__((visibility("default")))
 void nv_tpk_app(const char *id, const char *nome) { ondever_app_visto(id, nome); }
+int ondever_tpk_abrir_youtube(const char *videoId) {
+  char alvo[64];
+  if (!tpkAbrir || !videoId || !videoId[0]) return 0;
+  snprintf(alvo, sizeof alvo, "youtube:%.48s", videoId);
+  tpkAbrir(alvo);
+  return 1;
+}
 #endif
 
 #if defined(__EMSCRIPTEN__)

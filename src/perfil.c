@@ -351,6 +351,7 @@ void perfil_definir_dados(const PerfilDados *d) {
   dados.avatar[sizeof(dados.avatar)-1] = 0;
   dados.periodo[sizeof(dados.periodo)-1] = 0;
   dados.aviso[sizeof(dados.aviso)-1] = 0;
+  dados.fonte[sizeof(dados.fonte)-1] = 0;
   if(dados.minutos<0)dados.minutos=0;
   if(dados.plays<0)dados.plays=0;
   if(dados.filmes<0)dados.filmes=0;
@@ -745,14 +746,14 @@ static void desenharLoading(Uint32 agora, float a) {
 
 static void desenharVazio(float a) {
   const char *titulo = "Nenhuma reprodução neste período";
-  const char *corpo = "Conecte o Trakt ou Simkl e assista a um filme ou episódio. Seu resumo usa somente o histórico disponível.";
+  const char *corpo = "Assista a um filme ou episódio, ou vincule o Trakt ou Simkl. Seu resumo usa somente o histórico disponível.";
   GfxRect btn={PF_X,452,330,72};
   if (estado == PERFIL_ESTADO_PRIVADO) {
     titulo = "Perfil privado ou histórico não compartilhado";
     corpo = "O Trakt não liberou um histórico público para esta conta.";
   } else if (estado == PERFIL_ESTADO_DESCONECTADO) {
     titulo = "Histórico desconectado";
-    corpo = "Vincule o Trakt ou Simkl para carregar identidade, obras recentes e estatísticas.";
+    corpo = "Conecte sua conta BestCine, Trakt ou Simkl para carregar identidade, obras recentes e estatísticas.";
   } else if (estado == PERFIL_ESTADO_INDISPONIVEL || estado == PERFIL_ESTADO_ERRO) {
     titulo = "Perfil indisponível";
     corpo = erro[0] ? erro : "Não foi possível confirmar este resumo agora.";
@@ -874,10 +875,14 @@ static void desenharCabecalho(float a) {
     k = strlen(sub);
   } else if (dados.nome[0] && dados.usuario[0])
     k += (size_t)snprintf(sub + k, sizeof sub - k, "@%s", dados.usuario);
-  if (modo != PF_DUELO && trakt_ativo() && k < sizeof sub)
-    k += (size_t)snprintf(sub + k, sizeof sub - k, "%sTrakt", k ? " \xc2\xb7 " : "");
-  if (modo != PF_DUELO && simkl_ativo() && k < sizeof sub)
-    k += (size_t)snprintf(sub + k, sizeof sub - k, "%sSimkl", k ? " \xc2\xb7 " : "");
+  if (modo != PF_DUELO && dados.fonte[0] && k < sizeof sub) {
+    k += (size_t)snprintf(sub + k, sizeof sub - k, "%s%s", k ? " \xc2\xb7 " : "", dados.fonte);
+  } else {
+    if (modo != PF_DUELO && trakt_ativo() && k < sizeof sub)
+      k += (size_t)snprintf(sub + k, sizeof sub - k, "%sTrakt", k ? " \xc2\xb7 " : "");
+    if (modo != PF_DUELO && simkl_ativo() && k < sizeof sub)
+      k += (size_t)snprintf(sub + k, sizeof sub - k, "%sSimkl", k ? " \xc2\xb7 " : "");
+  }
   nome = nm ? txt_linha_corta(TXT_TITULO2, nm, 245, 245, 243, 255, wTxt / PF_ESC_NOME)
             : txt_linha_corta(TXT_TITULO2, "Perfil e Stats", 245, 245, 243, 255, wTxt / PF_ESC_NOME);
   l2 = txt_linha_corta(TXT_CAPTION2, sub, PF_FRACO, PF_FRACO, PF_FRACO, 255, wTxt);

@@ -299,7 +299,11 @@ static int quadroInteiroEnviado;
 #define NV_TRAILER_TPK_SEM_TOCAR_MS   6000
 static Uint32 recorteEnviadoEm;
 static int    mostraLogado;
-static int    volumeTocandoEnviado;   // ver nativoAplicar (#281)
+#endif
+#if defined(NV_TPK) || defined(NV_ANDROID)
+static int    volumeTocandoEnviado;   // ver nativoAplicar (#281 / Android TV)
+#endif
+#ifdef NV_TPK
 // O FURO SO COM IMAGEM (#188, #195). O host manda `pronto` e `tocando` logo
 // depois do prepare e do Start, antes do primeiro quadro; um furo aberto ai
 // mostra o que esta atras do app (no Tizen 9, a tela inicial da Samsung) ate a
@@ -349,15 +353,13 @@ static void nativoAplicar(void) {
     fflush(stdout);
 #endif
   }
-#ifdef NV_TPK
-  // DE NOVO NO PRIMEIRO `tocando` DA FONTE (#281). O pedido da abertura chega
-  // ao host com o Player ainda preparando; o host ja reaplica sozinho
-  // (Video.cs, AplicaVolume), e este reenvio cobre um host que nao reaplique.
-  // A linha "[audio] volume alvo=... lido=..." do host diz o que pegou.
+#if defined(NV_TPK) || defined(NV_ANDROID)
+  // DE NOVO NO PRIMEIRO `tocando` DA FONTE (#281 / Android TV): garante que o
+  // volume do trailer (com som ou mudo) seja reaplicado com o decoder pronto.
   if (!volumeTocandoEnviado && video_tocando()) {
     volumeTocandoEnviado = 1;
     video_volume(comSom ? 100 : 0);
-    printf("[trailer] tpk volume %d reenviado no primeiro tocando\n", comSom ? 100 : 0);
+    printf("[trailer] volume %d reenviado no primeiro tocando\n", comSom ? 100 : 0);
     fflush(stdout);
   }
 #endif
@@ -458,6 +460,8 @@ void trailer_abrir(const char *fonte, GfxRect r, int som, int modoCheia) {
     tocandoDesde = 0; quadroInteiroEnviado = 0;
 #ifdef NV_TPK
     recorteEnviadoEm = 0; mostraLogado = 0; imagemVista = 0; tocandoVisto = 0;
+#endif
+#if defined(NV_TPK) || defined(NV_ANDROID)
     volumeTocandoEnviado = 0;
 #endif
   } else if (comSom != som) volumePendente = 1;
