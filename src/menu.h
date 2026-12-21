@@ -33,6 +33,11 @@ typedef enum {
   MENU_AGENDA,
   MENU_PERFIL,
   MENU_AJUSTES,
+  // FILMES E SERIES: a Home, como item proprio. So aparece quando o "Conteudo
+  // do Inicio" (Ajustes) poe outra tela no Inicio; com a Home no Inicio ele some
+  // e o destino vira MENU_INICIO. No fim do enum (append-only: os ids sao
+  // estaveis); na barra a ordem de fabrica o poe logo depois do Inicio.
+  MENU_FILMES,
   MENU_N
 } MenuDestino;
 

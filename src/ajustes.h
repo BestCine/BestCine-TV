@@ -44,6 +44,20 @@ int  ajustes_menu_explorar(void);
 int  ajustes_menu_guia(void);
 int  ajustes_menu_agenda(void);
 int  ajustes_menu_perfil(void);
+// ORDEM DA BARRA LATERAL deste perfil: escreve em `ordem` os MenuDestino
+// (menu.h) na ordem escolhida e devolve 1; devolve 0 (e a ordem do enum) se a
+// pessoa nunca mexeu, para cada layout manter a sua ordem de fabrica.
+int  ajustes_menu_ordem(int *ordem, int n);
+// TV AO VIVO: as categorias fixas (Todos, Favoritos, Recem assistidos, Jogos
+// de hoje; os indices BC_CAT_* do guia) na ordem deste perfil.
+#define AJUSTES_LTV_FIXAS 4
+void ajustes_ltv_ordem(int *ordem);
+// Na categoria Todos, os favoritos primeiro. 1 = ligado.
+int  ajustes_ltv_fav_todos(void);
+// O destino que o item Inicio abre (MENU_INICIO = a Home de filmes e series).
+int  ajustes_inicio_destino(void);
+// Codigo de menuOrdemLocal para uma ordem em ids do enum (-1 = nao e permutacao).
+int  ajustes_menu_codificar(const int *ordem);
 // "Trailer do cartaz em foco" (#124; tres modos desde 08/10/2026). Na conta
 // continua o booleano do web (focusedPosterBackdropTrailerEnabled): true =
 // qualquer modo ligado. O modo seguro devolve DESLIGADO.

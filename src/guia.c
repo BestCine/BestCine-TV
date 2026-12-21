@@ -336,6 +336,7 @@ static unsigned canaisRevisao;
 static int bcGradeAtiva(void);
 static const char *bcDescProgramacao(const GCanal *c);
 static void bcGradeAbrir(void);
+static void bcGradeEntrar(void);
 static void bcGradeAtualizar(float dt, Uint32 agora);
 static int bcGradeEvento(const SDL_Event *e);
 static void bcGradeDesenhar(float a, Uint32 agora);
@@ -3833,6 +3834,7 @@ void guia_abrir(void) {
   previewUltLin = previewUltCol = -1; previewFocoMudou = SDL_GetTicks();
   focoValido();
   dicaTalvez();
+  bcGradeEntrar();   // a primeira categoria da ordem do perfil (Ajustes › TV ao vivo)
   bcGradeAbrir();
   favNuvemPullDisparar();
   recNuvemPullDisparar();
@@ -8852,10 +8854,10 @@ void guia_a11y(char *dst, size_t n) {
       int qtd = bcCatContagem(bcCatSel);
       if (ultZona != 0) {
         snprintf(dst, n, "Categorias. %s, %d canais, %d de %d",
-                 cn && cn[0] ? cn : "Todos", qtd, bcCatSel + 1, totC);
+                 cn && cn[0] ? cn : "Todos", qtd, bcPosDaCat(bcCatSel) + 1, totC);
       } else {
         snprintf(dst, n, "%s, %d canais, %d de %d",
-                 cn && cn[0] ? cn : "Todos", qtd, bcCatSel + 1, totC);
+                 cn && cn[0] ? cn : "Todos", qtd, bcPosDaCat(bcCatSel) + 1, totC);
       }
       ultZona = 0;
       ultCat = bcCatSel;

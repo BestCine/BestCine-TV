@@ -134,13 +134,18 @@ static float menuEscala(void) {
 // "Inicio" sem acento era erro de portugues NA TELA. E "Busca", nao "Buscar":
 // os outros tres sao substantivos (Biblioteca, Ajustes) e o verbo destoava.
 // Rotulos e ordem conferidos na referencia.
-static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Party", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes" };
+static const char *ROTULOS[MENU_N] = { "Início", "Explorar", "Guia TV", "Party", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes", "Filmes e séries" };
 
 // ITEM ESCONDIDO (#162): Explorar, Guia, Agenda e Perfil somem da barra quando
 // desligados nos Ajustes. Inicio, Busca, Biblioteca e Ajustes ficam sempre —
 // sem os Ajustes nao haveria como trazer os outros de volta. Esconder so tira
 // a linha: desenho, alvos do ponteiro e setas pulam o item, e o painel encolhe.
+// CONTEUDO DO INICIO (Ajustes): com outra tela no Inicio, "Filmes e series"
+// entra na barra e o item da tela escolhida sai — o Inicio ja abre ela.
 static int mostra(int i) {
+  int ini = ajustes_inicio_destino();
+  if (i == MENU_FILMES) return ini != MENU_INICIO;
+  if (i != MENU_INICIO && i == ini) return 0;
   switch (i) {
     case MENU_EXPLORAR:   return ajustes_menu_explorar();
     case MENU_GUIA:       return ajustes_menu_guia();
@@ -150,6 +155,11 @@ static int mostra(int i) {
     default:            return 1;
   }
 }
+// ORDEM DO PERFIL (Ajustes › Tela inicial › Barra lateral › "Ordem do
+// menu"): `ordem` recebe os destinos na ordem escolhida. Devolve 0 quando a
+// pessoa nunca mexeu — `ordem` fica na de fabrica (a do enum com "Filmes e
+// series" depois do Inicio) e a Dinamica segue a TV_ORDEM.
+static int ordemPerfil(int *ordem) { return ajustes_menu_ordem(ordem, MENU_N); }
 static int visiveis(void) {
   int i, n = 0;
   for (i = 0; i < MENU_N; i++) n += mostra(i);
@@ -200,11 +210,11 @@ static int    aquecPasso = 0, aquecLayout = -1;
 static unsigned aquecProxQuadro = 0;
 static const char *const MENU_ICONES_TV[MENU_N] = {
   "menu_home", "portal", "menu_guide", "pl_users", "menu_search",
-  "menu_library", "menu_agenda", "menu_profile", "menu_settings"
+  "menu_library", "menu_agenda", "menu_profile", "menu_settings", "pl_film"
 };
 static const char *const MENU_ICONES_TRACO[MENU_N] = {
   "mt_inicio", "mt_explorar", "mt_guia", "pl_users", "mt_busca",
-  "mt_biblioteca", "mt_agenda", "mt_perfil", "mt_ajustes"
+  "mt_biblioteca", "mt_agenda", "mt_perfil", "mt_ajustes", "pl_film"
 };
 static void icone(int d, float cx, float cy, float s, float r, float g, float b, float a);
 static void corAvatar(const char *hex, float *r, float *g, float *b);
@@ -312,9 +322,11 @@ static void ponteiroLinha(int i, int b) {
 }
 static void ponteiroFora(int a, int b) { (void)a; (void)b; menu_fechar(); }
 static void alvosDasLinhas(const MenuGeo *g, float x, float w) {
-  int k = 0;
+  int k = 0, ord[MENU_N];
   if (!ponteiro_ativo()) return;
-  for (int i = 0; i < MENU_N; i++) {
+  ordemPerfil(ord);
+  for (int p = 0; p < MENU_N; p++) {
+    int i = ord[p];
     if (!mostra(i)) continue;
     ponteiro_alvo(x, linhaY(g, k++), w, NV_MENU_ITEM_H, ponteiroLinha, NULL, i, 0);
   }
@@ -377,15 +389,17 @@ static void desenhaBarra(float e, float a, int focos, float entrada) {
   // contra o icone.
   float aRot = ec * ec * a;
   float icx = g.x + anim_mistura(NV_MENU_ICONE_RAIL, NV_MENU_ICONE_ABRE, ec);
-  int k = 0;
+  int k = 0, ord[MENU_N];
   ajustes_acento(&ar, &ag, &ab);
   desenhaMaterial(&g, a);
+  ordemPerfil(ord);
 
   // Tudo daqui para baixo fica preso ao painel. Sem o recorte, o rotulo — que
   // e desenhado no x fixo do texto — vaza para o conteudo enquanto o painel
   // ainda esta estreito.
   gfx_recorte(g.x, g.y, g.w, g.h);
-  for (int i = 0; i < MENU_N; i++) {
+  for (int p = 0; p < MENU_N; p++) {
+    int i = ord[p];
     if (!mostra(i)) continue;
     float y = linhaY(&g, k++);
     float f = focos ? animFoco[i] : 0.0f;
@@ -478,6 +492,11 @@ int menu_visivel(void) { return 1; }
 int menu_destino(void) { return destino; }
 void menu_definir_destino(int d) {
   if (d < 0 || d >= MENU_N) return;
+  // O destaque vai para o item que a pessoa ve: a tela do Inicio e o Inicio, e
+  // a Home e "Filmes e series" so quando o Inicio mostra outra coisa.
+  { int ini = ajustes_inicio_destino();
+    if (d != MENU_INICIO && d == ini) d = MENU_INICIO;
+    else if (d == MENU_FILMES && ini == MENU_INICIO) d = MENU_INICIO; }
   destino = d;
   if (!aberto) linha = d;
 }
@@ -568,14 +587,20 @@ void menu_evento(const SDL_Event *e) {
   }
   // Sem rotacao nas pontas: a barra e curta e o usuario ve as quatro linhas de
   // uma vez, entao dar a volta no fim da lista le como falha, nao como atalho.
-  if (k == SDLK_DOWN) {
-    int j = linha + 1;
-    while (j < MENU_N && !mostra(j)) j++;
-    if (j < NV_MENU_FOCOS) linha = j;
-  } else if (k == SDLK_UP) {
-    int j = linha - 1;
-    while (j >= 0 && !mostra(j)) j--;
-    if (j >= 0) linha = j;
+  // As setas andam na ORDEM DO PERFIL; o rodape (MENU_RODAPE) vem depois de todos.
+  if (k == SDLK_DOWN || k == SDLK_UP) {
+    int ord[MENU_N], p = 0, j;
+    ordemPerfil(ord);
+    while (p < MENU_N && ord[p] != linha) p++;   // o rodape fica em p == MENU_N
+    if (k == SDLK_DOWN) {
+      j = p + 1;
+      while (j < MENU_N && !mostra(ord[j])) j++;
+      if (p < MENU_N) linha = j < MENU_N ? ord[j] : MENU_RODAPE;
+    } else {
+      j = p - 1;
+      while (j >= 0 && !mostra(ord[j])) j--;
+      if (j >= 0) linha = ord[j];
+    }
   }
   // ESQUERDA morre aqui de proposito: a barra ja e a borda da tela.
 }
@@ -930,7 +955,7 @@ static int tvAtivo(void) { return ajustes_home_layout() == HOME_LAYOUT_DINAMICA;
 
 // Ordem do original: Inicio, Busca, Explorar... (o resto segue a ordem do app).
 static const int TV_ORDEM[MENU_N] = {
-  MENU_INICIO, MENU_BUSCAR, MENU_EXPLORAR, MENU_GUIA, MENU_WATCHPARTY, MENU_AGENDA,
+  MENU_INICIO, MENU_FILMES, MENU_BUSCAR, MENU_EXPLORAR, MENU_GUIA, MENU_WATCHPARTY, MENU_AGENDA,
   MENU_BIBLIOTECA, MENU_PERFIL, MENU_AJUSTES
 };
 static const char *tvRotulo(int d) { return menu_rotulo(d); }
@@ -953,11 +978,17 @@ static int tvPastaDoFoco(int foco) {
   int n = tvPastasTotal(&v), k = foco - MENU_ST0;
   return (k >= 0 && k < n) ? v[k] : -1;
 }
+// Os destinos da barra Dinamica: a ordem do perfil, ou a TV_ORDEM de fabrica.
+static void tvItens(int *o) {
+  int i;
+  if (!ordemPerfil(o)) for (i = 0; i < MENU_N; i++) o[i] = TV_ORDEM[i];
+}
 static int tvOrdem(int *lista) {
   const int *v;
-  int n = 0, i, np = tvPastas(&v);
+  int n = 0, i, np = tvPastas(&v), o[MENU_N];
+  tvItens(o);
   lista[n++] = MENU_RODAPE;
-  for (i = 0; i < MENU_N; i++) if (mostra(TV_ORDEM[i])) lista[n++] = TV_ORDEM[i];
+  for (i = 0; i < MENU_N; i++) if (mostra(o[i])) lista[n++] = o[i];
   for (i = 0; i < np; i++) lista[n++] = MENU_ST0 + i;
   return n;
 }
@@ -966,12 +997,13 @@ static int tvOrdem(int *lista) {
 // Devolve a altura total; `yRotulo` recebe o topo do rotulo "Streaming".
 static float tvLayout(float *ys, float *yRotulo) {
   const int *v;
-  int i, np = tvPastas(&v);
+  int i, np = tvPastas(&v), o[MENU_N];
   float y = TV_CAB_H;
+  tvItens(o);
   for (i = 0; i < NV_MENU_FOCOS_TV; i++) ys[i] = -1.0f;
   ys[MENU_RODAPE] = 0.0f;
   for (i = 0; i < MENU_N; i++)
-    if (mostra(TV_ORDEM[i])) { ys[TV_ORDEM[i]] = y; y += TV_LINHA_H; }
+    if (mostra(o[i])) { ys[o[i]] = y; y += TV_LINHA_H; }
   if (yRotulo) *yRotulo = -1.0f;
   if (np) {
     if (yRotulo) *yRotulo = y;
@@ -1523,12 +1555,14 @@ static void menuAquecerPasso(void) {
 typedef struct { float x, vx, w, vw, a, va; int em; } TopoCapsula;
 static TopoCapsula topoSel = { .em = -1 }, topoFoc = { .em = -1 };
 
-// Itens da pilula, da esquerda para a direita: os destinos na ordem do enum e a
-// Busca por ultimo. O perfil nao entra: e o circulo avulso.
+// Itens da pilula, da esquerda para a direita: os destinos na ordem do perfil
+// (Ajustes › "Ordem do menu"), Busca (a lupa) incluida. Quem nunca mexeu fica
+// com a de fabrica e a Busca por ultimo, onde a lupa sempre morou. O perfil
+// nao entra: e o circulo avulso.
 static int topoLista(int *ordem) {
-  int n = 0, i;
-  for (i = 0; i < MENU_N; i++) if (i != MENU_BUSCAR && mostra(i)) ordem[n++] = i;
-  if (mostra(MENU_BUSCAR)) ordem[n++] = MENU_BUSCAR;
+  int n = 0, i, o[MENU_N], propria = ordemPerfil(o);
+  for (i = 0; i < MENU_N; i++) if ((propria || o[i] != MENU_BUSCAR) && mostra(o[i])) ordem[n++] = o[i];
+  if (!propria && mostra(MENU_BUSCAR)) ordem[n++] = MENU_BUSCAR;
   return n;
 }
 

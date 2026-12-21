@@ -41,6 +41,10 @@ RETIRADAS = {
     # o slot de "Som do trailer na pagina do titulo" fica no enum pelo valor[]
     # salvo, e a migracao do carregar adota a escolha antiga.
     "AJ_DET_TRAILER_SOM",
+    # Ordem da barra lateral / das categorias da TV ao vivo: o codigo guardado
+    # (ordemlista.h) so muda pela folha que AJ_MENU_ORDEM_EDITAR e
+    # AJ_LTV_ORDEM_EDITAR abrem; um numero solto na tela nao diria nada.
+    "AJ_MENU_ORDEM", "AJ_LTV_ORDEM",
     # 2.0.6 (#535): edited inside another row's editor, not as rows of their
     # own (uxOpcaoNaTela in ajustes_ux_desenho.inc): the per-provider limits
     # in "Ordem dos provedores", size/groups in "Filtros de fontes".

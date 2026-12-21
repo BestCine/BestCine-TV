@@ -51,6 +51,8 @@ static const char *ajVisualIcone(int op) {
     case AJ_MENU_GUIA: return "aj_panel-left";
     case AJ_MENU_AGENDA: return "aj_panel-left";
     case AJ_MENU_PERFIL: return "aj_panel-left";
+    case AJ_MENU_ORDEM: case AJ_MENU_ORDEM_EDITAR: return "aj_arrow-up-down";
+    case AJ_INICIO_CONTEUDO: return "aj_panel-left";
     case AJ_RAIL_BLUR: return "aj_panel-left";
     case AJ_MIC_BUSCA: return "aj_mic";
     case AJ_DESCOBRIR: return "aj_panel-left";
@@ -260,6 +262,8 @@ static const char *ajVisualIcone(int op) {
     case AJ_LIVETV_MODO: return "aj_stethoscope";
     case AJ_LIVETV_PROXY: return "aj_stethoscope";
     case AJ_LIVETV_SUGERIR: return "aj_layers";
+    case AJ_LTV_ORDEM: case AJ_LTV_ORDEM_EDITAR: return "aj_arrow-up-down";
+    case AJ_LTV_FAV_TODOS: return "aj_tv-minimal-play";
     case AJ_PERFIL_ATIVO: return "aj_user-round";
     case AJ_BC_CONTA: return "aj_user-round";
     case AJ_BC_DNS: return "aj_shield-check";
