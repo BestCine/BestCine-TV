@@ -1857,7 +1857,7 @@ static void desenhaFolhaOrdem(void) {
   else if (frAberta == 10) snprintf(k, sizeof k, "%s · %s", i18n("TV ao vivo"), i18n("Guia de TV"));
   else snprintf(k, sizeof k, "%s · %s", i18n("Fontes e addons"), i18n("Escolha da fonte"));
   topo = ajCabecalhoFolha(m, k, frAberta == 7 ? "Ordem das notas na linha do título"
-                              : frAberta == 9 ? "Ordem da barra lateral"
+                              : frAberta == 9 ? "Ordem do menu"
                               : frAberta == 10 ? "Ordem das categorias da TV ao vivo" : "Ordem dos add-ons", sub, 0, 1);
   base = m.y + m.h - 96.0f;
   alvo = frFoco * 84.0f - (base - topo - 80.0f) * 0.5f;

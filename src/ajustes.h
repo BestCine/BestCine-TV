@@ -54,6 +54,10 @@ int  ajustes_menu_ordem(int *ordem, int n);
 void ajustes_ltv_ordem(int *ordem);
 // Na categoria Todos, os favoritos primeiro. 1 = ligado.
 int  ajustes_ltv_fav_todos(void);
+// O destino que o item Inicio abre (MENU_INICIO = a Home de filmes e series).
+int  ajustes_inicio_destino(void);
+// Codigo de menuOrdemLocal para uma ordem em ids do enum (-1 = nao e permutacao).
+int  ajustes_menu_codificar(const int *ordem);
 // "Trailer do cartaz em foco" (#124; tres modos desde 08/10/2026). Na conta
 // continua o booleano do web (focusedPosterBackdropTrailerEnabled): true =
 // qualquer modo ligado. O modo seguro devolve DESLIGADO.

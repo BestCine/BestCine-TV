@@ -3,7 +3,7 @@
 // cancela. A lista mostra valor e chevron, a ficha explica alcance e padrao.
 // IDs, chaves persistidas e indices de valores continuam os legados.
 #include "ajustes.h"
-#include "menu.h"        // MenuDestino: a folha "Ordem da barra lateral"
+#include "menu.h"        // MenuDestino: a folha "Ordem do menu"
 #include "ordemlista.h"
 #include "legfontes.h"
 #include "logrede.h"
@@ -756,9 +756,14 @@ typedef enum {
   AJ_LTV_ORDEM, AJ_LTV_ORDEM_EDITAR,
   // TV ao vivo: na categoria Todos, os favoritos primeiro. LOCAL, desligado de fabrica.
   AJ_LTV_FAV_TODOS,
+  // O QUE O "INICIO" MOSTRA neste perfil: Filmes e series (a Home, de fabrica)
+  // ou outra tela do menu (INICIO_DESTINO). Fora da Home, a barra ganha o item
+  // "Filmes e series" e perde o da tela escolhida. LOCAL, append-only.
+  AJ_INICIO_CONTEUDO,
   AJ_N
 } OpcaoId;
 static const char *V_BC_DNS[] = { "Cloudflare (1.1.1.1)", "Google (8.8.8.8)", "DNS do sistema" };
+static const char *V_INICIO_CONTEUDO[] = { "Filmes e séries", "Guia TV", "Explorar", "Biblioteca", "Agenda" };
 static const char *V_BC_STR_TIPO[] = { "Filmes e Séries", "Só Filmes", "Só Séries" };
 static const char *V_PERFIL_IDADE[] = { "Desligado (18+)", "Livre (L)", "Até 10 anos", "Até 12 anos", "Até 14 anos", "Até 16 anos" };
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -1918,11 +1923,12 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Filmes & Séries • Lançamentos", V_LIGA, 2),
   ESC("Selos nativos nos pôsteres", V_LIGA, 2),
   ACAO("Sincronização BestCine"),
-  NUM("Código da ordem da barra lateral", 0, 362879, 1, NULL),     // local: menuOrdemLocal (9! - 1)
-  ACAO("Ordem da barra lateral"),
+  NUM("Código da ordem do menu", 0, 3628799, 1, NULL),    // local: menuOrdemLocal (10! - 1)
+  ACAO("Ordem do menu"),
   NUM("Código da ordem das categorias da TV ao vivo", 0, 23, 1, NULL), // local: tvAoVivoOrdemLocal (4! - 1)
   ACAO("Ordem das categorias da TV ao vivo"),
   ESC("Favoritos primeiro em Todos", V_LIGA, 2),                   // local: tvAoVivoFavTodosLocal
+  ESC("Conteúdo do Início", V_INICIO_CONTEUDO, 5),                 // local: inicioConteudoLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2280,6 +2286,7 @@ static const char *CHAVE[] = {
   "menuOrdemLocal", "-menuOrdemEditar",
   "tvAoVivoOrdemLocal", "-tvAoVivoOrdemEditar",
   "tvAoVivoFavTodosLocal",
+  "inicioConteudoLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3852,11 +3859,40 @@ int  ajustes_menu_explorar(void)      { return lig(AJ_MENU_EXPLORAR); }
 int  ajustes_menu_guia(void)          { return lig(AJ_MENU_GUIA); }
 int  ajustes_menu_agenda(void)        { return lig(AJ_MENU_AGENDA); }
 int  ajustes_menu_perfil(void)        { return lig(AJ_MENU_PERFIL); }
-_Static_assert(MENU_N <= ORDEMLISTA_MAX && MENU_N == 9,
-               "menuOrdemLocal guarda a ordem de 9 destinos: mudar MENU_N pede migracao");
+_Static_assert(MENU_N <= ORDEMLISTA_MAX && MENU_N == 10,
+               "menuOrdemLocal guarda a ordem de 10 destinos: mudar MENU_N pede migracao");
+// A ORDEM DE FABRICA da barra, sobre a qual o codigo de Lehmer permuta: a do
+// enum, so com "Filmes e series" (o ultimo do enum, append-only) logo depois
+// do Inicio. O codigo guarda posicoes nesta lista, nao ids do enum.
+static const int MENU_BASE[MENU_N] = {
+  MENU_INICIO, MENU_FILMES, MENU_EXPLORAR, MENU_GUIA, MENU_WATCHPARTY,
+  MENU_BUSCAR, MENU_BIBLIOTECA, MENU_AGENDA, MENU_PERFIL, MENU_AJUSTES };
+static void menuOrdemDecodificar(int *ordem) {
+  int p[MENU_N], i;
+  ordemlista_decodificar(valor[AJ_MENU_ORDEM], MENU_N, p);
+  for (i = 0; i < MENU_N; i++) ordem[i] = MENU_BASE[p[i]];
+}
 int ajustes_menu_ordem(int *ordem, int n) {
   if (!ordem || n != MENU_N) return 0;
-  return ordemlista_decodificar(valor[AJ_MENU_ORDEM], MENU_N, ordem) && valor[AJ_MENU_ORDEM] != 0;
+  menuOrdemDecodificar(ordem);
+  return valor[AJ_MENU_ORDEM] > 0 && valor[AJ_MENU_ORDEM] < ordemlista_total(MENU_N);
+}
+// "Conteudo do Inicio": o destino que o item Inicio abre. MENU_INICIO = a Home
+// de filmes e series (fabrica); os outros sao destinos do proprio menu.
+static const int INICIO_DESTINO[] = { MENU_INICIO, MENU_GUIA, MENU_EXPLORAR, MENU_BIBLIOTECA, MENU_AGENDA };
+// O codigo de uma ordem dada em ids do enum (-1 se nao for uma permutacao).
+int ajustes_menu_codificar(const int *ordem) {
+  int p[MENU_N], i, j;
+  for (i = 0; i < MENU_N; i++) {
+    for (j = 0; j < MENU_N && MENU_BASE[j] != ordem[i]; j++) {}
+    if (j == MENU_N) return -1;
+    p[i] = j;
+  }
+  return ordemlista_codificar(p, MENU_N);
+}
+int ajustes_inicio_destino(void) {
+  int v = valor[AJ_INICIO_CONTEUDO];
+  return (v >= 0 && v < (int)(sizeof INICIO_DESTINO / sizeof INICIO_DESTINO[0])) ? INICIO_DESTINO[v] : MENU_INICIO;
 }
 void ajustes_ltv_ordem(int *ordem) {
   if (ordem) ordemlista_decodificar(valor[AJ_LTV_ORDEM], AJUSTES_LTV_FIXAS, ordem);
@@ -8413,11 +8449,13 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_MENU_EXPLORAR: case AJ_MENU_GUIA: case AJ_MENU_AGENDA: case AJ_MENU_PERFIL:
       return "Desligado, o item some da barra lateral. Nada é apagado: ligue de novo para ele voltar.";
     case AJ_MENU_ORDEM: case AJ_MENU_ORDEM_EDITAR:
-      return "Escolhe a ordem dos itens da barra lateral e da barra do topo neste perfil. Na barra do topo a Busca fica sempre no fim. Padrão volta à ordem de cada estilo.";
+      return "Escolhe a ordem dos itens do menu neste perfil, na barra lateral e no menu do topo (a Busca inclusive). Padrão volta à ordem de cada estilo.";
     case AJ_LTV_ORDEM: case AJ_LTV_ORDEM_EDITAR:
       return "Escolhe a ordem de Todos, Favoritos, Recém assistidos e Jogos de hoje na TV ao vivo deste perfil. A primeira é a que abre ao entrar na TV ao vivo.";
     case AJ_LTV_FAV_TODOS:
       return "Ligado, os canais favoritos aparecem no começo da categoria Todos da TV ao vivo, antes dos demais em ordem alfabética.";
+    case AJ_INICIO_CONTEUDO:
+      return "O que o item Início da barra abre neste perfil, e a tela em que o app abre ao entrar nele. Fora de Filmes e séries, a barra ganha o item Filmes e séries e o item da tela escolhida sai dela, para não repetir.";
     case AJ_VELOCIDADE: return "Mede a velocidade dos seus addons e das fontes nesta TV e diz até quantos GB por filme e por episódio tocam sem travar. Não muda nenhum ajuste.";
 
     // --- Integracoes
@@ -9588,7 +9626,8 @@ static void frMontarOrdem(void) {
 // vivo): a mesma folha da "Ordem das notas", com a ordem guardada num int por
 // perfil (codigo de Lehmer, ordemlista.h) e "Padrao" no topo zerando o codigo.
 static const char *const FR_MENU_ROT[MENU_N] = {
-  "Início", "Explorar", "Guia TV", "Party", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes" };
+  "Início", "Explorar", "Guia TV", "Party", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes",
+  "Filmes e séries" };
 static const char *const FR_LTV_ROT[AJUSTES_LTV_FIXAS] = {
   "Todos", "\xe2\x98\x85 Favoritos", "Recém assistidos", "Jogos de hoje" };
 static int frFolhaLista(void) { return frAberta == 9 || frAberta == 10; }
@@ -9597,7 +9636,8 @@ static int frListaN(void) { return frAberta == 9 ? MENU_N : AJUSTES_LTV_FIXAS; }
 static void frMontarLista(void) {
   int ordem[ORDEMLISTA_MAX], i;
   frN = frListaN();
-  ordemlista_decodificar(valor[frListaOp()], frN, ordem);
+  if (frAberta == 9) menuOrdemDecodificar(ordem);   // ids do enum (MENU_BASE)
+  else ordemlista_decodificar(valor[frListaOp()], frN, ordem);
   for (i = 0; i < frN; i++) {
     int it = ordem[i];
     const char *ap = "";
@@ -9606,7 +9646,8 @@ static void frMontarLista(void) {
       if ((it == MENU_EXPLORAR && !ajustes_menu_explorar()) || (it == MENU_GUIA && !ajustes_menu_guia()) ||
           (it == MENU_AGENDA && !ajustes_menu_agenda()) || (it == MENU_PERFIL && !ajustes_menu_perfil()))
         ap = "Desligado na barra";
-      else if (it == MENU_BUSCAR && ajustes_menu_topo()) ap = "Na barra do topo fica no fim";
+      else if (it == MENU_FILMES && ajustes_inicio_destino() == MENU_INICIO) ap = "Aparece quando o Início mostra outra tela";
+      else if (it != MENU_INICIO && it == ajustes_inicio_destino()) ap = "Aberto pelo Início";
     } else {
       snprintf(frNome[i], FR_NOME_MAX, "%s", it == 1 ? FR_LTV_ROT[it] : i18n(FR_LTV_ROT[it]));
     }

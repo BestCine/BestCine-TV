@@ -1032,6 +1032,9 @@ static int ltdDoGuia;
 // O perfil do amigo aberto pelo DUELO do Perfil e Stats: Voltar nele volta ao
 // Perfil, nao a home. Qualquer outra troca de tela esquece.
 static int socialDoPerfil;
+// 1 ate a primeira Home de um perfil: a vez de abrir a tela do "Conteudo do
+// Inicio" (Ajustes) no lugar dela. Vale no arranque e a cada troca de perfil.
+static int inicioPendente = 1;
 
 static void trocarTela(Tela nova) {
   if (nova == tela) return;
@@ -3913,10 +3916,42 @@ static void perfilAbrirSessao(int antes) {
   avisos_abrir_sessao();
   home_abrir_sessao();
   menu_definir_destino(MENU_INICIO);
+  inicioPendente = 1;
   saiuPorEsquerda = 0;
   ilhasinais_perfil_trocado();
   enquete_perfil_trocado();
   perfilSessaoAplicada = sessao;
+}
+
+// A TELA DE CADA DESTINO DO MENU. O Inicio abre o "Conteudo do Inicio" do
+// perfil (Ajustes; a Home de fabrica) e "Filmes e series" abre sempre a Home.
+static Tela telaDoDestino(int d) {
+  if (d == MENU_INICIO) d = ajustes_inicio_destino();
+  switch (d) {
+    case MENU_GUIA:       return TELA_GUIA;
+    case MENU_EXPLORAR:   return TELA_EXPLORAR;
+    case MENU_WATCHPARTY: return TELA_WATCHPARTY;
+    case MENU_BUSCAR:     return TELA_BUSCA;
+    case MENU_BIBLIOTECA: return TELA_BIBLIOTECA;
+    case MENU_AGENDA:     return TELA_AGENDA;
+    // DIRETO PARA A TELA, e nao mais para o painel lateral. O item do menu
+    // se chama "Perfil e Stats" e abria um resumo de tres botoes por cima da
+    // home — para ver as estatisticas de verdade era preciso descer ate "Ver
+    // perfil completo" e apertar OK, dois passos para chegar onde o rotulo ja
+    // prometia. trocarTela(TELA_PERFIL) ja chama perfil_abrir + pedirPerfil.
+    case MENU_PERFIL:     return TELA_PERFIL;
+    case MENU_AJUSTES:    return TELA_AJUSTES;
+    default:              return TELA_HOME;   // Inicio de fabrica e Filmes e series
+  }
+}
+static void abrirDestino(int d) {
+  Tela t = telaDoDestino(d);
+  // PiP ativo: overlay sobre o mini (recomendacao backlog C) em vez da
+  // tela cheia opaca — zap/Azul/Voltar do PiP continuam coerentes.
+  // PiP no ar: o guia COMPLETO abre com o canal deslizando do canto
+  // para o preview (sem recarregar) — o PiP nao tem mais lugar no guia.
+  if (t == TELA_GUIA && player_mini_ativo() && player_id_canal()[0]) guiaComCanalNoAr();
+  else trocarTela(t);
 }
 
 int app_iniciar(const char *dirArte) {
@@ -5730,7 +5765,7 @@ void app_atualizar(float dt, Uint32 agora) {
   if (tela == TELA_AJUSTES && ajustes_pediu_dicascontrole()) dicascontrole_abrir();
   if (tela == TELA_AJUSTES && ajustes_pediu_novidades()) {
     trocarTela(TELA_HOME);
-    menu_definir_destino(MENU_INICIO);
+    menu_definir_destino(MENU_FILMES);
     novidades180_reabrir();
   }
   // Os atalhos de tela do Guia de uso ("Abrir o Guia de TV" e cia.): a tela e
@@ -5793,7 +5828,7 @@ void app_atualizar(float dt, Uint32 agora) {
   if (tela == TELA_DIAGNOSTICO && diagnostico_quer_sair()) {
     if (diagDaHome) {
       trocarTela(TELA_HOME);
-      menu_definir_destino(MENU_INICIO);
+      menu_definir_destino(MENU_FILMES);
     } else {
       trocarTela(TELA_AJUSTES);
       menu_definir_destino(MENU_AJUSTES);
@@ -5824,8 +5859,10 @@ void app_atualizar(float dt, Uint32 agora) {
         menu_definir_destino(MENU_PERFIL);
         perfil_voltar_ao_duelo();
       } else {
-        trocarTela(TELA_HOME);
-        menu_definir_destino(MENU_INICIO);
+        // Voltar vai ao Inicio (a tela do "Conteudo do Inicio"). No proprio
+        // Inicio fora da Home, a Home: e ela que pergunta antes de fechar o app.
+        if (tela != telaDoDestino(MENU_INICIO)) { abrirDestino(MENU_INICIO); menu_definir_destino(MENU_INICIO); }
+        else { trocarTela(TELA_HOME); menu_definir_destino(MENU_FILMES); }
       }
       saiuPorEsquerda = saiuPorCima = 0;
     }
@@ -5859,31 +5896,15 @@ void app_atualizar(float dt, Uint32 agora) {
   { int c = menu_pediu_colecao();
     const ColFolder *pf = c >= 0 ? col_folder(c) : NULL;
     if (pf) vertudo_colecao(pf); }
-  if (menu_mudou_destino()) {
-    switch (menu_destino()) {
-      case MENU_GUIA:
-        // PiP ativo: overlay sobre o mini (recomendacao backlog C) em vez da
-        // tela cheia opaca — zap/Azul/Voltar do PiP continuam coerentes.
-        // PiP no ar: o guia COMPLETO abre com o canal deslizando do canto
-        // para o preview (sem recarregar) — o PiP nao tem mais lugar no guia.
-        if (player_mini_ativo() && player_id_canal()[0]) guiaComCanalNoAr();
-        else trocarTela(TELA_GUIA);
-        break;
-      case MENU_EXPLORAR:   trocarTela(TELA_EXPLORAR);   break;
-      case MENU_WATCHPARTY: trocarTela(TELA_WATCHPARTY); break;
-      case MENU_BUSCAR:     trocarTela(TELA_BUSCA);      break;
-      case MENU_BIBLIOTECA: trocarTela(TELA_BIBLIOTECA); break;
-      case MENU_AGENDA:     trocarTela(TELA_AGENDA);     break;
-      // DIRETO PARA A TELA, e nao mais para o painel lateral. O item do menu
-      // se chama "Perfil e Stats" e abria um resumo de tres botoes por cima da
-      // home — para ver as estatisticas de verdade era preciso descer ate "Ver
-      // perfil completo" e apertar OK, dois passos para chegar onde o rotulo ja
-      // prometia. trocarTela(TELA_PERFIL) ja chama perfil_abrir + pedirPerfil.
-      case MENU_PERFIL:     trocarTela(TELA_PERFIL);     break;
-      case MENU_AJUSTES:    trocarTela(TELA_AJUSTES);    break;
-      default:              trocarTela(TELA_HOME);       break;
-    }
+  // CONTEUDO DO INICIO: ao entrar no perfil o app abre na tela que o Inicio
+  // mostra. Espera a Home do perfil estar no ar (o fluxo de escolha de perfil
+  // termina nela) e troca uma vez so.
+  if (inicioPendente && tela == TELA_HOME && login_concluido() && perfilsel_concluido() &&
+      !player_aberto() && !detail_aberto()) {
+    inicioPendente = 0;
+    if (ajustes_inicio_destino() != MENU_INICIO) { abrirDestino(MENU_INICIO); menu_definir_destino(MENU_INICIO); }
   }
+  if (menu_mudou_destino()) abrirDestino(menu_destino());
   // Pedidos de abrir um titulo, vindos de qualquer tela.
   if (!detail_aberto() && !player_aberto()) {
     int idx = -1;
@@ -7027,7 +7048,7 @@ void app_atualizar(float dt, Uint32 agora) {
         if (vertudo_aberta()) vertudo_fechar_seco();
         if (menu_aberto()) menu_fechar();
         trocarTela(TELA_HOME);
-        menu_definir_destino(MENU_INICIO);
+        menu_definir_destino(MENU_FILMES);
         ilha_minimizar(fundoVoo[0] ? fundoVoo : NULL);
 #ifdef NV_ANDROID
         // A sessao ficou pausada atras da home: o voo comeca DISSOLVENDO a

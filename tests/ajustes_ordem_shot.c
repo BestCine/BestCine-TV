@@ -1,4 +1,4 @@
-// PNGs das folhas "Ordem da barra lateral" e "Ordem das categorias da TV ao
+// PNGs das folhas "Ordem do menu" e "Ordem das categorias da TV ao
 // vivo" nos Ajustes, com uma ordem ja escolhida. Nao entra na suite.
 //   bash tests/ajustes_ordem_shot.sh /tmp/nv-ajustes-ordem
 #include "../src/ajustes.c"
@@ -34,7 +34,7 @@ static void captura(const char *saida, const char *nome) {
 int main(int argc, char **argv) {
   const char *saida = argc > 1 ? argv[1] : "/tmp/nv-ajustes-ordem";
   const char *dir = getenv("NUVIO_DADOS");
-  int guia[MENU_N] = { MENU_GUIA, MENU_INICIO, MENU_BIBLIOTECA, MENU_EXPLORAR, MENU_WATCHPARTY,
+  int guia[MENU_N] = { MENU_GUIA, MENU_INICIO, MENU_FILMES, MENU_BIBLIOTECA, MENU_EXPLORAR, MENU_WATCHPARTY,
                        MENU_BUSCAR, MENU_AGENDA, MENU_PERFIL, MENU_AJUSTES };
   int fav[AJUSTES_LTV_FIXAS] = { 1, 0, 3, 2 };   // Favoritos, Todos, Jogos de hoje, Recem assistidos
   SDL_Window *w;
@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
   assert(gfx_iniciar() && txt_iniciar("deploy/app", 1));
   tex_iniciar(64); gfx_icones_dir("deploy/app/art"); ajustes_recursos("deploy/app/art");
 
-  valor[AJ_MENU_ORDEM] = ordemlista_codificar(guia, MENU_N);
+  valor[AJ_MENU_ORDEM] = ajustes_menu_codificar(guia);
   valor[AJ_LTV_ORDEM] = ordemlista_codificar(fav, AJUSTES_LTV_FIXAS);
   assert(valor[AJ_MENU_ORDEM] > 0 && valor[AJ_LTV_ORDEM] > 0);
 
@@ -68,6 +68,11 @@ int main(int argc, char **argv) {
   frAberta = 10; frFoco = 1; frCol = 1; frMontar();
   assert(strstr(frNome[0], "Favoritos"));
   captura(saida, "8-ajustes-ordem-tv-ao-vivo");
+  // Com o Guia TV no Inicio: a folha diz quem o Inicio abre.
+  valor[AJ_MENU_ORDEM] = 0; valor[AJ_INICIO_CONTEUDO] = 1;
+  frAberta = 9; frFoco = 4; frCol = 0; frMontar();
+  assert(!strcmp(frApoio[3], "Aberto pelo Início"));
+  captura(saida, "11-ajustes-ordem-inicio-guia");
   frAberta = 0;
   SDL_Quit();
   return 0;

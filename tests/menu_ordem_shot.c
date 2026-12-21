@@ -1,4 +1,4 @@
-// PNGs da "Ordem da barra lateral" (menuOrdemLocal): a rail classica, a barra
+// PNGs da "Ordem do menu" (menuOrdemLocal): a rail classica, a barra
 // Dinamica e a barra do topo, cada uma na ordem de fabrica e com o Guia TV
 // primeiro. Nao entra na suite (precisa de janela GL e de olho humano).
 //   bash tests/menu_ordem_shot.sh /tmp/nv-menuordem
@@ -70,9 +70,9 @@ static void foto(const char *out, const char *nome, Uint32 t0) {
 int main(int argc, char **argv) {
   const char *out = argc > 1 ? argv[1] : "/tmp/nv-menuordem";
   // Guia TV primeiro, o resto na ordem do enum.
-  int guia[MENU_N] = { MENU_GUIA, MENU_INICIO, MENU_EXPLORAR, MENU_WATCHPARTY, MENU_BUSCAR,
+  int guia[MENU_N] = { MENU_GUIA, MENU_INICIO, MENU_FILMES, MENU_EXPLORAR, MENU_WATCHPARTY, MENU_BUSCAR,
                        MENU_BIBLIOTECA, MENU_AGENDA, MENU_PERFIL, MENU_AJUSTES };
-  int cod = ordemlista_codificar(guia, MENU_N), o[MENU_N], j;
+  int cod = ajustes_menu_codificar(guia), o[MENU_N], j;
   char path[1024];
   assert(cod > 0);
   SDL_SetHint("SDL_MAC_BACKGROUND_APP", "1");
@@ -120,13 +120,35 @@ int main(int argc, char **argv) {
   // Barra do topo: a Busca continua no fim.
   config("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\n", 0);
   assert(ajustes_menu_topo());
+  { int lista[MENU_N], n = topoLista(lista); assert(n > 1 && lista[n - 1] == MENU_BUSCAR); }   // de fabrica: a lupa no fim
   foto(out, "5-topo-padrao", 9000);
   config("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\n", cod);
   {
     int lista[MENU_N], n = topoLista(lista);
-    assert(n > 1 && lista[0] == MENU_GUIA && lista[n - 1] == MENU_BUSCAR);
+    assert(n > 1 && lista[0] == MENU_GUIA && lista[n - 1] == MENU_AJUSTES);   // ordem propria: a lupa vai junto
   }
   foto(out, "6-topo-guia-primeiro", 11000);
+  // A Busca (a lupa) tambem entra na ordem: aqui, a primeira da pilula.
+  { int busca[MENU_N] = { MENU_BUSCAR, MENU_INICIO, MENU_FILMES, MENU_EXPLORAR, MENU_GUIA, MENU_WATCHPARTY,
+                          MENU_BIBLIOTECA, MENU_AGENDA, MENU_PERFIL, MENU_AJUSTES };
+    int lista[MENU_N], n;
+    config("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\n", ajustes_menu_codificar(busca));
+    n = topoLista(lista); assert(n > 1 && lista[0] == MENU_BUSCAR);
+    foto(out, "12-topo-busca-primeiro", 12000); }
+
+  // Conteudo do Inicio = Guia TV: o Inicio abre o guia, "Filmes e series" entra
+  // logo depois dele e o item Guia TV sai da barra.
+  config("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 0\ninicioConteudoLocal 1\n", 0);
+  assert(ajustes_inicio_destino() == MENU_GUIA && mostra(MENU_FILMES) && !mostra(MENU_GUIA));
+  foto(out, "9-classica-inicio-guia", 13000);
+  menu_definir_destino(MENU_GUIA); assert(menu_destino() == MENU_INICIO);   // na tela do guia, o Inicio aceso
+  config("homeLayoutLocal 2\nmenuTopoLocal 0\ninicioConteudoLocal 1\n", 0);
+  foto(out, "10-dinamica-inicio-guia", 15000);
+  config("homeLayoutLocal 0\nmodernSidebar 0\nmenuTopoLocal 1\ninicioConteudoLocal 1\n", 0);
+  foto(out, "13-topo-inicio-guia", 16000);
+  config("homeLayoutLocal 0\nmodernSidebar 0\ninicioConteudoLocal 0\n", 0);
+  assert(!mostra(MENU_FILMES) && mostra(MENU_GUIA));
+  menu_definir_destino(MENU_FILMES); assert(menu_destino() == MENU_INICIO);   // de fabrica, Filmes e o proprio Inicio
   for (j = 0; j < 1; j++) SDL_Quit();
   return 0;
 }

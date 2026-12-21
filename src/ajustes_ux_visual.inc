@@ -52,6 +52,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_MENU_AGENDA: return "aj_panel-left";
     case AJ_MENU_PERFIL: return "aj_panel-left";
     case AJ_MENU_ORDEM: case AJ_MENU_ORDEM_EDITAR: return "aj_arrow-up-down";
+    case AJ_INICIO_CONTEUDO: return "aj_panel-left";
     case AJ_RAIL_BLUR: return "aj_panel-left";
     case AJ_MIC_BUSCA: return "aj_mic";
     case AJ_DESCOBRIR: return "aj_panel-left";
