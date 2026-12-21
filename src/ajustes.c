@@ -760,10 +760,14 @@ typedef enum {
   // ou outra tela do menu (INICIO_DESTINO). Fora da Home, a barra ganha o item
   // "Filmes e series" e perde o da tela escolhida. LOCAL, append-only.
   AJ_INICIO_CONTEUDO,
+  // MODO DA TV AO VIVO: 0 = Grade (cards, atual), 1 = Simples (lista de canais
+  // a esquerda + painel do canal em foco a direita). LOCAL, append-only.
+  AJ_LTV_MODO,
   AJ_N
 } OpcaoId;
 static const char *V_BC_DNS[] = { "Cloudflare (1.1.1.1)", "Google (8.8.8.8)", "DNS do sistema" };
 static const char *V_INICIO_CONTEUDO[] = { "Filmes e séries", "Guia TV", "Explorar", "Biblioteca", "Agenda" };
+static const char *V_TVAOVIVO_MODO[] = { "Grade (atual)", "Simples (lista de canais)" };
 static const char *V_BC_STR_TIPO[] = { "Filmes e Séries", "Só Filmes", "Só Séries" };
 static const char *V_PERFIL_IDADE[] = { "Desligado (18+)", "Livre (L)", "Até 10 anos", "Até 12 anos", "Até 14 anos", "Até 16 anos" };
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -1929,6 +1933,7 @@ static const Opcao OPCOES[AJ_N] = {
   ACAO("Ordem das categorias da TV ao vivo"),
   ESC("Favoritos primeiro em Todos", V_LIGA, 2),                   // local: tvAoVivoFavTodosLocal
   ESC("Conteúdo do Início", V_INICIO_CONTEUDO, 5),                 // local: inicioConteudoLocal
+  ESC("Modo de visualização da TV ao vivo", V_TVAOVIVO_MODO, 2),   // local: tvAoVivoModoLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2287,6 +2292,7 @@ static const char *CHAVE[] = {
   "tvAoVivoOrdemLocal", "-tvAoVivoOrdemEditar",
   "tvAoVivoFavTodosLocal",
   "inicioConteudoLocal",
+  "tvAoVivoModoLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3898,6 +3904,11 @@ void ajustes_ltv_ordem(int *ordem) {
   if (ordem) ordemlista_decodificar(valor[AJ_LTV_ORDEM], AJUSTES_LTV_FIXAS, ordem);
 }
 int ajustes_ltv_fav_todos(void) { return lig(AJ_LTV_FAV_TODOS); }
+int  ajustes_ltv_modo(void) { return valor[AJ_LTV_MODO]; }
+void ajustes_ltv_modo_definir(int simples) {
+  int n = simples ? 1 : 0;
+  if (valor[AJ_LTV_MODO] != n) { valor[AJ_LTV_MODO] = n; AJ_COM_ORIGEM(AJLOG_CENTRAL, gravar()); }
+}
 int  ajustes_gpu_efeitos(void) { return valor[AJ_GPU_EFEITOS]; }
 int  ajustes_itens_fileira(void) {
   static const int N[] = { 12, 18, 24 };
@@ -8456,6 +8467,8 @@ static const char *ajudaOpcaoBase(int op) {
       return "Ligado, os canais favoritos aparecem no começo da categoria Todos da TV ao vivo, antes dos demais em ordem alfabética.";
     case AJ_INICIO_CONTEUDO:
       return "O que o item Início da barra abre neste perfil, e a tela em que o app abre ao entrar nele. Fora de Filmes e séries, a barra ganha o item Filmes e séries e o item da tela escolhida sai dela, para não repetir.";
+    case AJ_LTV_MODO:
+      return "Como a TV ao vivo deste perfil se apresenta: Grade (cards de canais) ou Simples (lista de canais à esquerda e o canal em foco à direita). Também dá para alternar pelo botão Modo na própria TV ao vivo.";
     case AJ_VELOCIDADE: return "Mede a velocidade dos seus addons e das fontes nesta TV e diz até quantos GB por filme e por episódio tocam sem travar. Não muda nenhum ajuste.";
 
     // --- Integracoes

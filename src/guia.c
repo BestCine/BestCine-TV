@@ -340,6 +340,9 @@ static void bcGradeEntrar(void);
 static void bcGradeAtualizar(float dt, Uint32 agora);
 static int bcGradeEvento(const SDL_Event *e);
 static void bcGradeDesenhar(float a, Uint32 agora);
+// Modo Simples: devolve 1 e preenche o retangulo da previa (painel direito)
+// quando o modo lista esta ativo; assim o player poe o "mini no guia" ali.
+static int bcModoSimplesPreviewRect(float *x, float *y, float *w, float *h);
 // Staging (so o fio de carga escreve).
 static GCanal *sCanais;  static int sNCanais, sCapCanais;
 static GCat   *sCats;    static int sNCats, sCapCats;
@@ -3865,6 +3868,7 @@ int guia_usa_preview(void) {
   return gRetrato() && previewLigado;
 }
 void guia_preview_rect(float *x, float *y, float *w, float *h) {
+  if (bcModoSimplesPreviewRect(x, y, w, h)) return;
   gTopoMedir();
   *x = G_PREVIEW_X; *y = G_PREVIEW_Y; *w = G_PREVIEW_W; *h = G_PREVIEW_H;
 }
