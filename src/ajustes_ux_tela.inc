@@ -111,7 +111,7 @@ static const Item TELA[] = {
   SEC("TV ao vivo", "Guia de TV BestCine e solução de problemas ao assistir canais", "aj_tv-minimal-play"),
     ROT("Guia de TV"),
       OPC(AJ_GUIA_ORDEM), OPC(AJ_GUIA_RECARREGAR), OPC(AJ_EPG_PAIS), OPC(AJ_EPG_MEMORIA), OPC(AJ_GUIA_CATEGORIAS),
-      OPC(AJ_LIVETV_SUGERIR), OPC(AJ_LTV_ORDEM_EDITAR), OPC(AJ_LTV_FAV_TODOS),
+      OPC(AJ_LIVETV_SUGERIR), OPC(AJ_LTV_ORDEM_EDITAR), OPC(AJ_LTV_FAV_TODOS), OPC(AJ_LTV_MODO),
     ROT("Se o canal não abre"),
       OPC(AJ_LIVETV_DIAG), OPC(AJ_LIVETV_RES), OPC(AJ_LIVETV_ESPERA),
     MAIS(),
