@@ -1,23 +1,15 @@
-## 📺 BestCine TV v1.1.33 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.34 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.33)
-- **Sincronização na nuvem de Catálogos Inteligentes e limite de fileiras da TV:**
-  - Ative ou desative Catálogos Inteligentes (Lançamentos, Sessão do Momento, Sazonal, Duração e Plataformas de Streaming BR) e ajuste o limite de fileiras da Smart TV pelo painel web ou diretamente pela TV — tudo sincronizado automaticamente entre os dispositivos da conta.
-- **Sincronização da ordem da Tela Inicial:**
-  - A ordem personalizada das fileiras configurada no painel web ou no app de PC/celular agora sincroniza automaticamente com a Smart TV, preservando o estilo dos cards e o limite de fileiras da TV.
-- **Personalização de Menus e Categorias da TV ao Vivo:**
-  - Nova opção para reordenar os itens do menu lateral, definir a aba inicial ao abrir o aplicativo por perfil, reordenar categorias da TV ao Vivo e exibir canais favoritos primeiro na aba *Todos*.
-- **Correção visual na grade da TV ao Vivo:**
-  - Corrigida a sobreposição do contador de canais (`X canais`) atrás do título **TV ao Vivo** no cabeçalho da barra lateral esquerda.
-- **Ajuste de texto nas opções de P2P:**
-  - Mensagem corrigida nas configurações avançadas para indicar claramente quando a reprodução usa o motor P2P nativo da TV ou um servidor P2P externo.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.34)
+- **Correção na sincronização de Favoritos da TV ao Vivo:**
+  - Corrigido o problema em que canais removidos dos favoritos pelo painel web ou por outro aparelho reapareciam na Smart TV ao reabrir o aplicativo. Quando a conta já possui favoritos sincronizados na nuvem, a TV agora respeita integralmente remoções e limpezas.
 - **Persistência de login após atualizações:**
-  - Mantida a persistência das sessões da conta **BestCine**, **Trakt**, **Simkl** e **Conta Nuvio** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
+  - Mantida a persistência das sessões da conta **BestCine**, **Trakt** e **Simkl** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 
 ### 📦 Como instalar
 - **LG webOS (Homebrew Channel):** adicione `https://github.com/BestCine/BestCine-TV/releases/latest/download/repo.json` ou instale o `.ipk` abaixo *(use a versão `highcache` apenas em TVs com 2 GB+ de RAM)*.

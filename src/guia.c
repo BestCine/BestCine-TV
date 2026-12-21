@@ -1214,27 +1214,13 @@ static void favNuvemDrenar(void) {
   if (chaveSync[0]) snprintf(favNuvemTokenSync, sizeof favNuvemTokenSync, "%s", chaveSync);
 
   if (!hasRemote) {
-    if (nFav > 0) favNuvemPushDisparar("merge");
+    if (nFav > 0) favNuvemPushDisparar("replace");
     return;
   }
 
-  if (nRem == 0 && !jaSincronizado && nFav > 0) {
-    favNuvemPushDisparar("merge");
-    return;
-  }
-
-  int tinhaExtraLocal = 0;
-  if (!jaSincronizado) {
-    for (int i = 0; i < nFav; i++) {
-      if (!fav[i].id[0] || !strncmp(fav[i].id, "bestcine_tv_", 12)) continue;
-      int achou = 0;
-      for (int j = 0; j < nRem; j++) if (!strcmp(fav[i].id, rem[j])) { achou = 1; break; }
-      if (!achou && nRem < G_MAX_FAV) {
-        snprintf(rem[nRem++], sizeof rem[0], "%s", fav[i].id);
-        tinhaExtraLocal = 1;
-      }
-    }
-  }
+  // Quando a nuvem ja possui registro salvo (hasRemote == 1), a nuvem e a fonte de verdade
+  // (incluindo lista vazia / remocoes feitas no painel web ou em outro aparelho).
+  (void)jaSincronizado;
 
   nFav = 0;
   for (int i = 0; i < nRem && nFav < G_MAX_FAV; i++) {
@@ -1248,7 +1234,6 @@ static void favNuvemDrenar(void) {
   for (int i = 0; i < nCanais && nFavOrd < G_MAX_FAV; i++)
     if (canais[i].fav) favOrd[nFavOrd++] = i;
   vistaMontar();
-  if (tinhaExtraLocal) favNuvemPushDisparar("merge");
 }
 
 // --- Sincronizacao de recem assistidos de TV com a conta BestCine (/api/app/tv-recents) ---
