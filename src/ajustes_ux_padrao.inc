@@ -410,4 +410,3 @@
   0, /* "Ordem das categorias da TV ao vivo": acao */
   1, /* favoritos primeiro em Todos (TV ao vivo): Desligado (V_LIGA 1) */
   0, /* conteudo do Inicio: Filmes e series (a Home) */
-  0, /* modo da TV ao vivo: 0 = Grade (cards, atual) */
