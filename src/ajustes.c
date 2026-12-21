@@ -3,6 +3,8 @@
 // cancela. A lista mostra valor e chevron, a ficha explica alcance e padrao.
 // IDs, chaves persistidas e indices de valores continuam os legados.
 #include "ajustes.h"
+#include "menu.h"        // MenuDestino: a folha "Ordem da barra lateral"
+#include "ordemlista.h"
 #include "legfontes.h"
 #include "logrede.h"
 #include "jsw.h"
@@ -746,6 +748,14 @@ typedef enum {
   AJ_BC_LANCAMENTOS,      // BestCine TV: Filmes & Series Lancamentos (TMDB), ligado por padrao
   AJ_BC_SELOS_NATIVOS,    // BestCine TV: Selos nativos nos posteres 2:3, ligado por padrao
   AJ_NUVIO_CONTA,         // Conta Nuvio opcional em Rastreamento (sem sync de addons)
+  // ORDEM DA BARRA LATERAL e das categorias fixas da TV ao vivo, por perfil
+  // nesta TV. O valor e o codigo de Lehmer da ordem (ordemlista.h), 0 = a de
+  // fabrica; fora da tela (so a folha "Ordem" mexe). Os _EDITAR sao as linhas
+  // que abrem a folha. LOCAIS, append-only.
+  AJ_MENU_ORDEM, AJ_MENU_ORDEM_EDITAR,
+  AJ_LTV_ORDEM, AJ_LTV_ORDEM_EDITAR,
+  // TV ao vivo: na categoria Todos, os favoritos primeiro. LOCAL, desligado de fabrica.
+  AJ_LTV_FAV_TODOS,
   AJ_N
 } OpcaoId;
 static const char *V_BC_DNS[] = { "Cloudflare (1.1.1.1)", "Google (8.8.8.8)", "DNS do sistema" };
@@ -1908,6 +1918,11 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Filmes & Séries • Lançamentos", V_LIGA, 2),
   ESC("Selos nativos nos pôsteres", V_LIGA, 2),
   ACAO("Sincronização BestCine"),
+  NUM("Código da ordem da barra lateral", 0, 362879, 1, NULL),     // local: menuOrdemLocal (9! - 1)
+  ACAO("Ordem da barra lateral"),
+  NUM("Código da ordem das categorias da TV ao vivo", 0, 23, 1, NULL), // local: tvAoVivoOrdemLocal (4! - 1)
+  ACAO("Ordem das categorias da TV ao vivo"),
+  ESC("Favoritos primeiro em Todos", V_LIGA, 2),                   // local: tvAoVivoFavTodosLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2262,6 +2277,9 @@ static const char *CHAVE[] = {
   "bestcineLancamentosLocal",
   "bestcineSelosNativosLocal",
   "-nuvioConta",
+  "menuOrdemLocal", "-menuOrdemEditar",
+  "tvAoVivoOrdemLocal", "-tvAoVivoOrdemEditar",
+  "tvAoVivoFavTodosLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3834,6 +3852,16 @@ int  ajustes_menu_explorar(void)      { return lig(AJ_MENU_EXPLORAR); }
 int  ajustes_menu_guia(void)          { return lig(AJ_MENU_GUIA); }
 int  ajustes_menu_agenda(void)        { return lig(AJ_MENU_AGENDA); }
 int  ajustes_menu_perfil(void)        { return lig(AJ_MENU_PERFIL); }
+_Static_assert(MENU_N <= ORDEMLISTA_MAX && MENU_N == 9,
+               "menuOrdemLocal guarda a ordem de 9 destinos: mudar MENU_N pede migracao");
+int ajustes_menu_ordem(int *ordem, int n) {
+  if (!ordem || n != MENU_N) return 0;
+  return ordemlista_decodificar(valor[AJ_MENU_ORDEM], MENU_N, ordem) && valor[AJ_MENU_ORDEM] != 0;
+}
+void ajustes_ltv_ordem(int *ordem) {
+  if (ordem) ordemlista_decodificar(valor[AJ_LTV_ORDEM], AJUSTES_LTV_FIXAS, ordem);
+}
+int ajustes_ltv_fav_todos(void) { return lig(AJ_LTV_FAV_TODOS); }
 int  ajustes_gpu_efeitos(void) { return valor[AJ_GPU_EFEITOS]; }
 int  ajustes_itens_fileira(void) {
   static const int N[] = { 12, 18, 24 };
@@ -8384,6 +8412,12 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_DIAGNOSTICO: return "Testa manifestos, fontes e artes dos addons, mede os tempos e aplica um perfil seguro de Qualidade ou Desempenho. O teste não marca títulos como assistidos.";
     case AJ_MENU_EXPLORAR: case AJ_MENU_GUIA: case AJ_MENU_AGENDA: case AJ_MENU_PERFIL:
       return "Desligado, o item some da barra lateral. Nada é apagado: ligue de novo para ele voltar.";
+    case AJ_MENU_ORDEM: case AJ_MENU_ORDEM_EDITAR:
+      return "Escolhe a ordem dos itens da barra lateral e da barra do topo neste perfil. Na barra do topo a Busca fica sempre no fim. Padrão volta à ordem de cada estilo.";
+    case AJ_LTV_ORDEM: case AJ_LTV_ORDEM_EDITAR:
+      return "Escolhe a ordem de Todos, Favoritos, Recém assistidos e Jogos de hoje na TV ao vivo deste perfil. A primeira é a que abre ao entrar na TV ao vivo.";
+    case AJ_LTV_FAV_TODOS:
+      return "Ligado, os canais favoritos aparecem no começo da categoria Todos da TV ao vivo, antes dos demais em ordem alfabética.";
     case AJ_VELOCIDADE: return "Mede a velocidade dos seus addons e das fontes nesta TV e diz até quantos GB por filme e por episódio tocam sem travar. Não muda nenhum ajuste.";
 
     // --- Integracoes
@@ -9271,7 +9305,7 @@ static void desenhaFolhaFiltros(void);
 // marcados que ja nao estao instalados, para poder tira-los), com "Todos" no
 // topo. OK marca/desmarca e grava na hora (fonteregra.c); Voltar fecha.
 #define FR_FOLHA_MAX 128
-static int frAberta;            // 0 closed; 1/2 allowed; 3 legacy order; 4/5 failover order; 6 shared exclusions; 7 rating order; 8 Live TV account order
+static int frAberta;            // 0 closed; 1/2 allowed; 3 legacy order; 4/5 failover order; 6 shared exclusions; 7 rating order; 8 Live TV account order; 9 sidebar order; 10 Live TV category order
 // Failover order uses native IDs / opaque instance keys, never display names.
 typedef struct {
   int servico, instalado;
@@ -9550,6 +9584,37 @@ static void frMontarOrdem(void) {
   if (frFoco > frN) frFoco = frN;
   if (frFoco < 0) frFoco = 0;
 }
+// FOLHAS DE ORDEM DE LISTA FIXA (9 barra lateral, 10 categorias da TV ao
+// vivo): a mesma folha da "Ordem das notas", com a ordem guardada num int por
+// perfil (codigo de Lehmer, ordemlista.h) e "Padrao" no topo zerando o codigo.
+static const char *const FR_MENU_ROT[MENU_N] = {
+  "Início", "Explorar", "Guia TV", "Party", "Busca", "Biblioteca", "Agenda", "Perfil e Stats", "Ajustes" };
+static const char *const FR_LTV_ROT[AJUSTES_LTV_FIXAS] = {
+  "Todos", "\xe2\x98\x85 Favoritos", "Recém assistidos", "Jogos de hoje" };
+static int frFolhaLista(void) { return frAberta == 9 || frAberta == 10; }
+static int frListaOp(void) { return frAberta == 9 ? AJ_MENU_ORDEM : AJ_LTV_ORDEM; }
+static int frListaN(void) { return frAberta == 9 ? MENU_N : AJUSTES_LTV_FIXAS; }
+static void frMontarLista(void) {
+  int ordem[ORDEMLISTA_MAX], i;
+  frN = frListaN();
+  ordemlista_decodificar(valor[frListaOp()], frN, ordem);
+  for (i = 0; i < frN; i++) {
+    int it = ordem[i];
+    const char *ap = "";
+    if (frAberta == 9) {
+      snprintf(frNome[i], FR_NOME_MAX, "%s", i18n(FR_MENU_ROT[it]));
+      if ((it == MENU_EXPLORAR && !ajustes_menu_explorar()) || (it == MENU_GUIA && !ajustes_menu_guia()) ||
+          (it == MENU_AGENDA && !ajustes_menu_agenda()) || (it == MENU_PERFIL && !ajustes_menu_perfil()))
+        ap = "Desligado na barra";
+      else if (it == MENU_BUSCAR && ajustes_menu_topo()) ap = "Na barra do topo fica no fim";
+    } else {
+      snprintf(frNome[i], FR_NOME_MAX, "%s", it == 1 ? FR_LTV_ROT[it] : i18n(FR_LTV_ROT[it]));
+    }
+    snprintf(frApoio[i], sizeof frApoio[i], "%s", ap);
+  }
+  if (frFoco > frN) frFoco = frN;
+  if (frFoco < 0) frFoco = 0;
+}
 static void frMontar(void) {
   int plugin = frAberta == 2, i, j, k;
   char nm[FR_NOME_MAX];
@@ -9562,6 +9627,7 @@ static void frMontar(void) {
     }
     return;
   }
+  if (frFolhaLista()) { frMontarLista(); return; }
   if (frAberta == 3) { frMontarOrdem(); return; }
   frN = 0;
   if (!plugin) {
@@ -9590,6 +9656,11 @@ static void frOrdemMover(int k, int dir) {
   char tmp[FR_NOME_MAX], ap[64];
   int j = k + dir, i;
   if (k < 0 || k >= frN || j < 0 || j >= frN) return;
+  if (frFolhaLista()) {
+    int op = frListaOp();
+    valor[op] = ordemlista_mover(valor[op], frListaN(), k, dir);
+    gravar(); frFoco = j + 1; return;
+  }
   if (frAberta == 7) {
     int ordem[EX_NFONTES], t;
     for (i = 0; i < EX_NFONTES; i++) ordem[i] = ajustes_nota_fonte(i);
@@ -9613,13 +9684,14 @@ static void frEventoOrdem(SDL_Keycode k) {
   if (k == SDLK_RIGHT) frCol = 1;
   if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
     if (frFoco == 0 && frAberta == 7) { notaFontes[0] = -1; valor[AJ_NT_ORDEM] = 0; gravar(); }
+    else if (frFoco == 0 && frFolhaLista()) { valor[frListaOp()] = 0; gravar(); }
     else if (frFoco == 0) { fonteregra_ordem_definir(NULL, 0); sync_proteger_ajustes_locais(); uxNotificar("Ordem removida."); }
     else frOrdemMover(frFoco - 1, frCol ? 1 : -1);
   }
 }
 static void frEvento(SDL_Keycode k) {
   int plugin = frAberta == 2;
-  if (frAberta == 7) { frEventoOrdem(k); return; }
+  if (frAberta == 7 || frFolhaLista()) { frEventoOrdem(k); return; }
   if (frAberta == 6) { ffEvento(k); return; }
   if (frAberta >= 4) { faEvento(k); return; }
   if (frAberta == 3) { frEventoOrdem(k); return; }
@@ -10154,6 +10226,9 @@ static void eventoTela(const SDL_Event *e) {
       else snprintf(kc, sizeof kc, "%s", i18n(uxCaminho(focoOp)));
       teclado_contexto(kc); }
     if (focoOp == AJ_NT_ORDEM) { frAberta = 7; frFoco = frCol = 0; frMontar(); return; }
+    if (focoOp == AJ_MENU_ORDEM_EDITAR || focoOp == AJ_LTV_ORDEM_EDITAR) {
+      frAberta = focoOp == AJ_MENU_ORDEM_EDITAR ? 9 : 10; frFoco = frCol = 0; frMontar(); return;
+    }
     if(focoOp==AJ_IPTV_ORDEM) {
       frAberta=8;faRetornarFolha=0;faIptvSessao=nv_perfil_sessao_ler();faFoco=faCol=0;faMontar();return;
     }
@@ -10646,6 +10721,8 @@ static const char *textoValor(int op) {
   if (ajFonte(op)) return ajFonteNome(op, ajFonteAtual(op));
   if (op == AJ_FONTE_AUTO && ajustes_fonte_prioridade() == 3) return i18n("Primeira da lista");
   if(op==AJ_GUIA_CATEGORIAS)return i18n("Abrir");
+  if (op == AJ_MENU_ORDEM_EDITAR) return i18n(valor[AJ_MENU_ORDEM] ? "Personalizada" : "Padrão");
+  if (op == AJ_LTV_ORDEM_EDITAR) return i18n(valor[AJ_LTV_ORDEM] ? "Personalizada" : "Padrão");
   // Fora de 1080p/720p a linha mostra o valor EFETIVO, nao o gravado.
   if (op == AJ_AMPLIAR_UI && valor[op] != 2 && !ampliarUiVale()) return "Pela TV";
   if(ajIptvGerenciador(op))return i18n("Abrir");
@@ -11284,7 +11361,7 @@ static void ajDesenharTudo(Uint32 agora) {
   if (riscoFolha) desenhaRiscoFolha();
   if (pfTela) pfDesenhar();
   else pfFaixaEdicao();
-  if (frAberta == 7) desenhaFolhaOrdem();
+  if (frAberta == 7 || frFolhaLista()) desenhaFolhaOrdem();
   else if (frAberta == 6) desenhaFolhaFiltros();
   else if (frAberta >= 4) desenhaFolhaFalha();
   else if (frAberta == 3) desenhaFolhaOrdem();

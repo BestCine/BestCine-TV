@@ -247,11 +247,34 @@ static int bcCmpCanalIdx(const void *pa, const void *pb) {
   return r != 0 ? r : (ia - ib);
 }
 
+// FAVORITOS PRIMEIRO EM TODOS (Ajustes › TV ao vivo › "Favoritos primeiro em
+// Todos"): os favoritos no topo, cada grupo em ordem alfabetica. A ordem de
+// Todos depende entao dos favoritos: a assinatura deles entra na chave do cache.
+static int bcCmpTodosFavIdx(const void *pa, const void *pb) {
+  int ia = *(const int *)pa;
+  int ib = *(const int *)pb;
+  int fa = canais[ia].fav != 0, fb = canais[ib].fav != 0;
+  if (fa != fb) return fb - fa;
+  return bcCmpCanalIdx(pa, pb);
+}
+static unsigned bcOrdFavSig = 0xFFFFFFFFu;
+static unsigned bcFavAssinatura(void) {
+  unsigned h = 2166136261u;
+  if (!ajustes_ltv_fav_todos()) return 0;
+  // favOrd e refeito a cada troca de favorito; percorrer ele (e nao canais[])
+  // mantem o custo no tamanho da lista de favoritos, chamado a cada cartao.
+  for (int i = 0; i < nFavOrd; i++) h = (h ^ (unsigned)favOrd[i]) * 16777619u;
+  h = (h ^ (unsigned)nFavOrd) * 16777619u;
+  return h | 1u;   // nunca 0: 0 e "desligado"
+}
+
 static void bcGarantirOrdenacao(void) {
-  if (bcOrdRev == canaisRevisao && bcOrdCatsN == nCats && bcOrdCanaisN == nCanais) return;
+  unsigned favSig = bcFavAssinatura();
+  if (bcOrdRev == canaisRevisao && bcOrdCatsN == nCats && bcOrdCanaisN == nCanais && bcOrdFavSig == favSig) return;
   bcOrdRev = canaisRevisao;
   bcOrdCatsN = nCats;
   bcOrdCanaisN = nCanais;
+  bcOrdFavSig = favSig;
 
   if (nCats > 0) {
     if (nCats > bcCatOrdCap) {
@@ -274,7 +297,7 @@ static void bcGarantirOrdenacao(void) {
     }
     if (bcTodosOrd && bcCanOrdCap >= nCanais) {
       for (int i = 0; i < nCanais; i++) bcTodosOrd[i] = i;
-      qsort(bcTodosOrd, (size_t)nCanais, sizeof(int), bcCmpCanalIdx);
+      qsort(bcTodosOrd, (size_t)nCanais, sizeof(int), favSig ? bcCmpTodosFavIdx : bcCmpCanalIdx);
     }
     if (bcCatCanOrd && bcCanOrdCap >= nCanais) {
       for (int i = 0; i < nCanais; i++) bcCatCanOrd[i] = i;
@@ -298,6 +321,24 @@ static int bcCatIndiceReal(int uiCatIdx) {
 }
 
 static int bcTotalCats(void) { return BC_CAT_BASE + nCats; }
+
+// ORDEM DAS CATEGORIAS FIXAS (Ajustes › TV ao vivo › "Ordem das categorias da
+// TV ao vivo"): bcCatSel continua sendo o indice BC_CAT_* (o resto do guia nao
+// muda); so a POSICAO na barra das quatro primeiras segue a ordem do perfil.
+_Static_assert(BC_CAT_BASE == AJUSTES_LTV_FIXAS, "ordem da TV ao vivo cobre as categorias fixas");
+static int bcCatNaPos(int pos) {
+  int o[AJUSTES_LTV_FIXAS];
+  if (pos < 0 || pos >= BC_CAT_BASE) return pos;
+  ajustes_ltv_ordem(o);
+  return o[pos];
+}
+static int bcPosDaCat(int cat) {
+  int o[AJUSTES_LTV_FIXAS], p;
+  if (cat < 0 || cat >= BC_CAT_BASE) return cat;
+  ajustes_ltv_ordem(o);
+  for (p = 0; p < BC_CAT_BASE; p++) if (o[p] == cat) return p;
+  return cat;
+}
 
 static int bcCatContagem(int idx) {
   if (idx == BC_CAT_TODOS) return nCanais;
@@ -458,6 +499,23 @@ static void bcSelecionarCat(int idx) {
     if (idx == BC_CAT_JOGOS) bcJogosIniciar(0);
   }
 }
+// Seleciona pela POSICAO na barra (setas, ponteiro), ja na ordem do perfil.
+static void bcSelecionarPos(int pos) {
+  int tot = bcTotalCats();
+  if (pos >= tot) pos = tot - 1;
+  if (pos < 0) pos = 0;
+  bcSelecionarCat(bcCatNaPos(pos));
+}
+// AO ABRIR A TV AO VIVO: a categoria que o perfil pos em primeiro. So quando a
+// primeira muda (primeira abertura, ou a pessoa trocou nos Ajustes): no resto
+// do tempo a ultima categoria escolhida continua, como sempre foi.
+static int bcPrimeiraAplicada = -1;
+static void bcGradeEntrar(void) {
+  int primeira = bcCatNaPos(0);
+  if (primeira == bcPrimeiraAplicada) return;
+  bcPrimeiraAplicada = primeira;
+  bcSelecionarCat(primeira);
+}
 
 static void bcAlternarFavoritoAtual(void) {
   GCanal *c = bcListaCanal(bcGridFoco);
@@ -508,12 +566,12 @@ static void bcPonteiroSportAtivar(int i, int b) {
 
 static void bcPonteiroCatFocar(int i, int b) {
   (void)b;
-  bcSelecionarCat(i);
+  bcSelecionarPos(i);
   bcZona = 0;
 }
 static void bcPonteiroCatAtivar(int i, int b) {
   (void)b;
-  bcSelecionarCat(i);
+  bcSelecionarPos(i);
   bcZona = bcAreaDireitaTemItens() ? 1 : 0;
 }
 
@@ -633,7 +691,7 @@ static void bcGradeAtualizar(float dt, Uint32 agora) {
     float areaH = BC_CAT_BOT - BC_CAT_TOP;
     float passo = BC_CAT_ROW + BC_CAT_GAP;
     float totalH = (float)tot * passo;
-    float alvo = (float)bcCatSel * passo - areaH * 0.42f + BC_CAT_ROW * 0.5f;
+    float alvo = (float)bcPosDaCat(bcCatSel) * passo - areaH * 0.42f + BC_CAT_ROW * 0.5f;
     float maxR = totalH - areaH;
     if (maxR < 0.0f) maxR = 0.0f;
     if (alvo < 0.0f) alvo = 0.0f;
@@ -745,10 +803,11 @@ static int bcGradeEvento(const SDL_Event *e) {
   bcAjustarFoco();
   if (bcZona == 0) {
     int tot = bcTotalCats();
-    if (k == SDLK_UP && bcCatSel > 0) bcSelecionarCat(bcCatSel - 1);
-    else if (k == SDLK_DOWN && bcCatSel + 1 < tot) bcSelecionarCat(bcCatSel + 1);
-    else if (k == SDLK_PAGEUP) bcSelecionarCat(bcCatSel - 8);
-    else if (k == SDLK_PAGEDOWN) bcSelecionarCat(bcCatSel + 8);
+    int pos = bcPosDaCat(bcCatSel);
+    if (k == SDLK_UP && pos > 0) bcSelecionarPos(pos - 1);
+    else if (k == SDLK_DOWN && pos + 1 < tot) bcSelecionarPos(pos + 1);
+    else if (k == SDLK_PAGEUP) bcSelecionarPos(pos - 8);
+    else if (k == SDLK_PAGEDOWN) bcSelecionarPos(pos + 8);
     else if (k == SDLK_RIGHT) {
       if (bcAreaDireitaTemItens()) bcZona = 1;
       else if (bcCatSel == BC_CAT_JOGOS && bcJogosSportChips(NULL, NULL) > 0) bcZona = 3;
@@ -1142,7 +1201,8 @@ static void bcGradeDesenhar(float a, Uint32 agora) {
       float passo = BC_CAT_ROW + BC_CAT_GAP;
       float y = BC_CAT_TOP + (float)i * passo - bcRolCat;
       GfxRect r = { side.x + 14.0f, y, side.w - 28.0f, BC_CAT_ROW };
-      int sel = (i == bcCatSel);
+      int c = bcCatNaPos(i);   // linha i da barra, categoria c
+      int sel = (c == bcCatSel);
       int foc = (sel && bcZona == 0);
       char cnt[16];
       TxtLinha tc, tn;
@@ -1157,8 +1217,8 @@ static void bcGradeDesenhar(float a, Uint32 agora) {
       } else {
         gfx_cor(r, 12.0f / r.h, 1.0f, 1.0f, 1.0f, 0.03f * a);
       }
-      if (i != BC_CAT_JOGOS || bcJogosPubPronto) {
-        snprintf(cnt, sizeof cnt, "%d", bcCatContagem(i));
+      if (c != BC_CAT_JOGOS || bcJogosPubPronto) {
+        snprintf(cnt, sizeof cnt, "%d", bcCatContagem(c));
         tc = txt_linha(TXT_MINI, cnt, sel ? 235 : 138, sel ? 242 : 152, sel ? 255 : 172, 255);
         txt_desenhar_alpha(tc, r.x + r.w - 16.0f - (float)tc.w, r.y + (r.h - (float)tc.h) * 0.5f, a);
       } else {
@@ -1167,21 +1227,21 @@ static void bcGradeDesenhar(float a, Uint32 agora) {
       {
         float nx = r.x + 16.0f;
         float maxW = r.w - 38.0f - (float)tc.w;
-        if (i == BC_CAT_REC) {
+        if (c == BC_CAT_REC) {
           gfx_icone((GfxRect){ nx, r.y + (r.h - 20.0f) * 0.5f, 20.0f, 20.0f },
                     "aj_clock", sel ? 1.0f : 0.45f, sel ? 1.0f : 0.78f, sel ? 1.0f : 1.0f, a);
           nx += 28.0f;
           maxW -= 28.0f;
-        } else if (i == BC_CAT_JOGOS) {
+        } else if (c == BC_CAT_JOGOS) {
           gfx_icone((GfxRect){ nx, r.y + (r.h - 20.0f) * 0.5f, 20.0f, 20.0f },
                     "aj_calendar", sel ? 1.0f : 0.36f, sel ? 1.0f : 0.85f, sel ? 1.0f : 0.78f, a);
           nx += 28.0f;
           maxW -= 28.0f;
         }
-        tn = txt_linha_corta(TXT_CAPTION, bcCatNome(i),
-                             sel ? 255 : (i == BC_CAT_FAV ? 250 : (i == BC_CAT_REC ? 147 : (i == BC_CAT_JOGOS ? 153 : 210))),
-                             sel ? 255 : (i == BC_CAT_FAV ? 204 : (i == BC_CAT_REC ? 197 : (i == BC_CAT_JOGOS ? 246 : 218))),
-                             sel ? 255 : (i == BC_CAT_FAV ? 21  : (i == BC_CAT_REC ? 253 : (i == BC_CAT_JOGOS ? 228 : 230))),
+        tn = txt_linha_corta(TXT_CAPTION, bcCatNome(c),
+                             sel ? 255 : (c == BC_CAT_FAV ? 250 : (c == BC_CAT_REC ? 147 : (c == BC_CAT_JOGOS ? 153 : 210))),
+                             sel ? 255 : (c == BC_CAT_FAV ? 204 : (c == BC_CAT_REC ? 197 : (c == BC_CAT_JOGOS ? 246 : 218))),
+                             sel ? 255 : (c == BC_CAT_FAV ? 21  : (c == BC_CAT_REC ? 253 : (c == BC_CAT_JOGOS ? 228 : 230))),
                              255, maxW);
         txt_desenhar_alpha(tn, nx, r.y + (r.h - (float)tn.h) * 0.5f, a);
       }

@@ -404,3 +404,8 @@
   0, /* BestCine Filmes & Series Lancamentos: Ligado (V_LIGA 0) */
   0, /* BestCine Selos nativos nos posteres: Ligado (V_LIGA 0) */
   0, /* Conta Nuvio opcional em Rastreamento: acao */
+  0, /* ordem da barra lateral: 0 = a de fabrica (codigo de Lehmer, ordemlista.h) */
+  0, /* "Ordem da barra lateral": acao */
+  0, /* ordem das categorias fixas da TV ao vivo: 0 = a de fabrica */
+  0, /* "Ordem das categorias da TV ao vivo": acao */
+  1, /* favoritos primeiro em Todos (TV ao vivo): Desligado (V_LIGA 1) */

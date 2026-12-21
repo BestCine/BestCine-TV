@@ -150,6 +150,11 @@ static int mostra(int i) {
     default:            return 1;
   }
 }
+// ORDEM DO PERFIL (Ajustes › Tela inicial › Barra lateral › "Ordem da barra
+// lateral"): `ordem` recebe os destinos na ordem escolhida. Devolve 0 quando a
+// pessoa nunca mexeu — `ordem` fica na do enum e cada layout segue a sua de
+// fabrica (a rail classica a do enum, a Dinamica a TV_ORDEM).
+static int ordemPerfil(int *ordem) { return ajustes_menu_ordem(ordem, MENU_N); }
 static int visiveis(void) {
   int i, n = 0;
   for (i = 0; i < MENU_N; i++) n += mostra(i);
@@ -312,9 +317,11 @@ static void ponteiroLinha(int i, int b) {
 }
 static void ponteiroFora(int a, int b) { (void)a; (void)b; menu_fechar(); }
 static void alvosDasLinhas(const MenuGeo *g, float x, float w) {
-  int k = 0;
+  int k = 0, ord[MENU_N];
   if (!ponteiro_ativo()) return;
-  for (int i = 0; i < MENU_N; i++) {
+  ordemPerfil(ord);
+  for (int p = 0; p < MENU_N; p++) {
+    int i = ord[p];
     if (!mostra(i)) continue;
     ponteiro_alvo(x, linhaY(g, k++), w, NV_MENU_ITEM_H, ponteiroLinha, NULL, i, 0);
   }
@@ -377,15 +384,17 @@ static void desenhaBarra(float e, float a, int focos, float entrada) {
   // contra o icone.
   float aRot = ec * ec * a;
   float icx = g.x + anim_mistura(NV_MENU_ICONE_RAIL, NV_MENU_ICONE_ABRE, ec);
-  int k = 0;
+  int k = 0, ord[MENU_N];
   ajustes_acento(&ar, &ag, &ab);
   desenhaMaterial(&g, a);
+  ordemPerfil(ord);
 
   // Tudo daqui para baixo fica preso ao painel. Sem o recorte, o rotulo — que
   // e desenhado no x fixo do texto — vaza para o conteudo enquanto o painel
   // ainda esta estreito.
   gfx_recorte(g.x, g.y, g.w, g.h);
-  for (int i = 0; i < MENU_N; i++) {
+  for (int p = 0; p < MENU_N; p++) {
+    int i = ord[p];
     if (!mostra(i)) continue;
     float y = linhaY(&g, k++);
     float f = focos ? animFoco[i] : 0.0f;
@@ -568,14 +577,20 @@ void menu_evento(const SDL_Event *e) {
   }
   // Sem rotacao nas pontas: a barra e curta e o usuario ve as quatro linhas de
   // uma vez, entao dar a volta no fim da lista le como falha, nao como atalho.
-  if (k == SDLK_DOWN) {
-    int j = linha + 1;
-    while (j < MENU_N && !mostra(j)) j++;
-    if (j < NV_MENU_FOCOS) linha = j;
-  } else if (k == SDLK_UP) {
-    int j = linha - 1;
-    while (j >= 0 && !mostra(j)) j--;
-    if (j >= 0) linha = j;
+  // As setas andam na ORDEM DO PERFIL; o rodape (MENU_RODAPE) vem depois de todos.
+  if (k == SDLK_DOWN || k == SDLK_UP) {
+    int ord[MENU_N], p = 0, j;
+    ordemPerfil(ord);
+    while (p < MENU_N && ord[p] != linha) p++;   // o rodape fica em p == MENU_N
+    if (k == SDLK_DOWN) {
+      j = p + 1;
+      while (j < MENU_N && !mostra(ord[j])) j++;
+      if (p < MENU_N) linha = j < MENU_N ? ord[j] : MENU_RODAPE;
+    } else {
+      j = p - 1;
+      while (j >= 0 && !mostra(ord[j])) j--;
+      if (j >= 0) linha = ord[j];
+    }
   }
   // ESQUERDA morre aqui de proposito: a barra ja e a borda da tela.
 }
@@ -953,11 +968,17 @@ static int tvPastaDoFoco(int foco) {
   int n = tvPastasTotal(&v), k = foco - MENU_ST0;
   return (k >= 0 && k < n) ? v[k] : -1;
 }
+// Os destinos da barra Dinamica: a ordem do perfil, ou a TV_ORDEM de fabrica.
+static void tvItens(int *o) {
+  int i;
+  if (!ordemPerfil(o)) for (i = 0; i < MENU_N; i++) o[i] = TV_ORDEM[i];
+}
 static int tvOrdem(int *lista) {
   const int *v;
-  int n = 0, i, np = tvPastas(&v);
+  int n = 0, i, np = tvPastas(&v), o[MENU_N];
+  tvItens(o);
   lista[n++] = MENU_RODAPE;
-  for (i = 0; i < MENU_N; i++) if (mostra(TV_ORDEM[i])) lista[n++] = TV_ORDEM[i];
+  for (i = 0; i < MENU_N; i++) if (mostra(o[i])) lista[n++] = o[i];
   for (i = 0; i < np; i++) lista[n++] = MENU_ST0 + i;
   return n;
 }
@@ -966,12 +987,13 @@ static int tvOrdem(int *lista) {
 // Devolve a altura total; `yRotulo` recebe o topo do rotulo "Streaming".
 static float tvLayout(float *ys, float *yRotulo) {
   const int *v;
-  int i, np = tvPastas(&v);
+  int i, np = tvPastas(&v), o[MENU_N];
   float y = TV_CAB_H;
+  tvItens(o);
   for (i = 0; i < NV_MENU_FOCOS_TV; i++) ys[i] = -1.0f;
   ys[MENU_RODAPE] = 0.0f;
   for (i = 0; i < MENU_N; i++)
-    if (mostra(TV_ORDEM[i])) { ys[TV_ORDEM[i]] = y; y += TV_LINHA_H; }
+    if (mostra(o[i])) { ys[o[i]] = y; y += TV_LINHA_H; }
   if (yRotulo) *yRotulo = -1.0f;
   if (np) {
     if (yRotulo) *yRotulo = y;
@@ -1523,11 +1545,13 @@ static void menuAquecerPasso(void) {
 typedef struct { float x, vx, w, vw, a, va; int em; } TopoCapsula;
 static TopoCapsula topoSel = { .em = -1 }, topoFoc = { .em = -1 };
 
-// Itens da pilula, da esquerda para a direita: os destinos na ordem do enum e a
-// Busca por ultimo. O perfil nao entra: e o circulo avulso.
+// Itens da pilula, da esquerda para a direita: os destinos na ordem do perfil
+// (a do enum se nunca mexeu) e a Busca sempre por ultimo, onde a lupa mora. O
+// perfil nao entra: e o circulo avulso.
 static int topoLista(int *ordem) {
-  int n = 0, i;
-  for (i = 0; i < MENU_N; i++) if (i != MENU_BUSCAR && mostra(i)) ordem[n++] = i;
+  int n = 0, i, o[MENU_N];
+  ordemPerfil(o);
+  for (i = 0; i < MENU_N; i++) if (o[i] != MENU_BUSCAR && mostra(o[i])) ordem[n++] = o[i];
   if (mostra(MENU_BUSCAR)) ordem[n++] = MENU_BUSCAR;
   return n;
 }
