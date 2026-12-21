@@ -2178,6 +2178,30 @@ void fil_recarregar(void) {
   pthread_mutex_unlock(&trava);
 }
 
+void fil_aplicar_ordem_nuvem(const char *const *chaves, const int *ocultas, int n) {
+  int i, j;
+  pthread_mutex_lock(&trava);
+  garantir();
+  ordemLocal = 0;
+  if (chaves && n > 0) {
+    for (i = 0; i < nLinhas; i++) {
+      for (j = 0; j < n; j++) {
+        if (chaves[j] && !strcmp(linhas[i].chave, chaves[j])) {
+          int oc = (ocultas && ocultas[j]) ? 1 : 0;
+          linhas[i].oculta = oc;
+          linhas[i].ocultaConta = oc;
+          linhas[i].visPessoal = 0;
+          linhas[i].addVenceConta = 0;
+          break;
+        }
+      }
+    }
+  }
+  gravar();
+  revisao++;
+  pthread_mutex_unlock(&trava);
+}
+
 void fil_esquecer(void) {
   pthread_mutex_lock(&trava);
   passadaGeracao++;   // #392: fotos de antes do logout nao valem

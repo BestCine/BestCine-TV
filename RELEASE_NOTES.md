@@ -1,19 +1,21 @@
-## 📺 BestCine TV v1.1.32 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.33 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.32)
-- **Trailers corrigidos em todas as Smart TVs:**
-  - **Android TV / Google TV / Fire TV:** corrigido o bug em que os trailers continuavam mudos mesmo quando o áudio de trailers estava ativado nos ajustes.
-  - **Samsung Tizen (`.tpk` — todas as gerações):** corrigido o carregamento e reprodução de trailers no player nativo das TVs Samsung.
-  - **LG webOS:** ajustes de compatibilidade e estabilidade na reprodução de trailers.
-- **Perfil e Estatísticas com Sincronização Nativa BestCine:**
-  - A seção **Perfil e Estatísticas** agora funciona automaticamente com os dados sincronizados na sua conta BestCine, mesmo sem Trakt ou Simkl conectados.
-- **Nova aba "Gêneros" no Explorar:**
-  - Adicionada navegação rápida por **12 gêneros** (Ação, Aventura, Comédia, Drama, Terror, Ficção Científica e outros) ao lado dos **11 Climas** na tela **Explorar**.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.33)
+- **Sincronização na nuvem de Catálogos Inteligentes e limite de fileiras da TV:**
+  - Ative ou desative Catálogos Inteligentes (Lançamentos, Sessão do Momento, Sazonal, Duração e Plataformas de Streaming BR) e ajuste o limite de fileiras da Smart TV pelo painel web ou diretamente pela TV — tudo sincronizado automaticamente entre os dispositivos da conta.
+- **Sincronização da ordem da Tela Inicial:**
+  - A ordem personalizada das fileiras configurada no painel web ou no app de PC/celular agora sincroniza automaticamente com a Smart TV, preservando o estilo dos cards e o limite de fileiras da TV.
+- **Personalização de Menus e Categorias da TV ao Vivo:**
+  - Nova opção para reordenar os itens do menu lateral, definir a aba inicial ao abrir o aplicativo por perfil, reordenar categorias da TV ao Vivo e exibir canais favoritos primeiro na aba *Todos*.
+- **Correção visual na grade da TV ao Vivo:**
+  - Corrigida a sobreposição do contador de canais (`X canais`) atrás do título **TV ao Vivo** no cabeçalho da barra lateral esquerda.
+- **Ajuste de texto nas opções de P2P:**
+  - Mensagem corrigida nas configurações avançadas para indicar claramente quando a reprodução usa o motor P2P nativo da TV ou um servidor P2P externo.
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões da conta **BestCine**, **Trakt**, **Simkl** e **Conta Nuvio** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 

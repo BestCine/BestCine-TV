@@ -890,6 +890,29 @@ int ajustes_bc_str_ativo(void);
 int ajustes_bc_str_tipo(void);
 unsigned ajustes_bc_str_mascara(void);
 
+// Sincronizacao bidirecional dos Catalogos Inteligentes (Brasil) + limite de fileiras
+typedef struct {
+  int lancamentos;
+  int momento;
+  int sazonal;
+  int tempoAtivo;
+  int tempoRapidos;
+  int tempoMini;
+  int tempoEpicos;
+  int streamingAtivo;
+  int streamingMovies;
+  int streamingSeries;
+  unsigned streamingMask;
+  int tvRowLimit;
+  long long updatedAt;
+} AjustesBcCatCfg;
+
+void ajustes_bc_cat_ler_cfg(AjustesBcCatCfg *out);
+int  ajustes_bc_cat_eh_padrao(const AjustesBcCatCfg *c);
+int  ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil);
+void ajustes_bc_cat_registrar_ts(int perfil, long long ts);
+void ajustes_bc_cat_esquecer(void);
+
 void ajustes_fontes_filtros_ler(unsigned *q, unsigned *l, unsigned *t, unsigned *s);
 void ajustes_fontes_filtros_gravar(unsigned q, unsigned l, unsigned t, unsigned s);
 int  ajustes_fontes_filtros_titulo_ler(const char *tituloId, unsigned *q, unsigned *l, unsigned *t, unsigned *s);

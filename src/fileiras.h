@@ -513,6 +513,9 @@ int  fil_unir(const char *const *chaves, int n, int *saida, int max);
 void fil_esquecer(void);
 // Reload the active profile after its cloud preferences were restored.
 void fil_recarregar(void);
+// Aplica uma nova ordem/visibilidade vinda do painel /sync ou BestCine PC/Mobile,
+// preservando estilos de card e limite de fileiras desta TV.
+void fil_aplicar_ordem_nuvem(const char *const *chaves, const int *ocultas, int n);
 
 // LIMPEZA UNICA DO #197 (ver a definicao): desfaz, so no arquivo com o padrao
 // exato do defeito, a rajada do limite e os catalogos fora da cota que entraram

@@ -3,6 +3,7 @@ void servidores_esquecer_todos(void);   // servidores.c: wipe every profile's to
 #include <time.h>
 #include "sessao.h"
 #include "nuvem.h"
+#include "rede.h"
 #include "perfis.h"
 #include "perfisessao.h"
 #include "perfilinfantil.h"
@@ -42,6 +43,7 @@ void servidores_esquecer_todos(void);   // servidores.c: wipe every profile's to
 #include "idioma.h"
 #include "catordem.h"
 #include "catordemcache.h"
+#include "fileiras.h"
 #include "contacache.h"
 #include "descoberta.h"
 #include "simkl.h"
@@ -73,6 +75,292 @@ void servidores_esquecer_todos(void);   // servidores.c: wipe every profile's to
 
 static pthread_t fio;
 static int fioVivo, fioPronto;
+
+// --- Sincronizacao bidirecional dos Catalogos Inteligentes (Brasil) + limite de fileiras ---
+static pthread_mutex_t bcCatTrava = PTHREAD_MUTEX_INITIALIZER;
+static AjustesBcCatCfg bcCatRem;
+static int bcCatRemTem = 0;
+static int bcCatRemHasSaved = 0;
+static int bcCatRemPerfil = 0;
+static uint64_t bcCatRemSessao = 0;
+static long long bcCatPushTs = 0;
+static int bcCatPushTsPerfil = 0;
+static int bcCatPushTsTem = 0;
+
+static int bcCatLerBool(const char *ini, const char *fim, const char *chave, int padrao) {
+  char raw[24];
+  if (!js_bruto(ini, fim, chave, raw, sizeof raw)) return padrao;
+  if (!strcmp(raw, "true") || !strcmp(raw, "1")) return 1;
+  if (!strcmp(raw, "false") || !strcmp(raw, "0")) return 0;
+  return padrao;
+}
+
+static int bcCatSlugParaBit(const char *s) {
+  if (!s || !s[0]) return -1;
+  if (!strcmp(s, "netflix")) return 0;
+  if (!strcmp(s, "prime") || !strcmp(s, "prime_video") || !strcmp(s, "primevideo")) return 1;
+  if (!strcmp(s, "disney") || !strcmp(s, "disney+") || !strcmp(s, "disneyplus")) return 2;
+  if (!strcmp(s, "max") || !strcmp(s, "hbo") || !strcmp(s, "hbo_max") || !strcmp(s, "hbomax")) return 3;
+  if (!strcmp(s, "globoplay")) return 4;
+  if (!strcmp(s, "appletv") || !strcmp(s, "apple_tv") || !strcmp(s, "appletv+")) return 5;
+  if (!strcmp(s, "paramount") || !strcmp(s, "paramount+") || !strcmp(s, "paramountplus")) return 6;
+  if (!strcmp(s, "crunchyroll")) return 7;
+  return -1;
+}
+
+static int bcCatParseResposta(const char *resp, AjustesBcCatCfg *out, int *hasSavedOut, int *ignoredStaleOut) {
+  char rawCfg[2048];
+  const char *pArr;
+  int ok;
+  if (!resp || !out) return 0;
+  ok = bcCatLerBool(resp, NULL, "ok", 0);
+  if (!ok) return 0;
+  if (hasSavedOut) *hasSavedOut = bcCatLerBool(resp, NULL, "has_saved", 0);
+  if (ignoredStaleOut) *ignoredStaleOut = bcCatLerBool(resp, NULL, "ignored_stale", 0);
+
+  memset(out, 0, sizeof *out);
+  out->lancamentos = 1;
+  out->momento = 1;
+  out->sazonal = 1;
+  out->tempoAtivo = 0;
+  out->tempoRapidos = 1;
+  out->tempoMini = 1;
+  out->tempoEpicos = 1;
+  out->streamingAtivo = 0;
+  out->streamingMovies = 1;
+  out->streamingSeries = 1;
+  out->streamingMask = (1u << 0) | (1u << 1) | (1u << 2);
+  out->tvRowLimit = 7;
+  out->updatedAt = (long long)js_num(resp, NULL, "updated_at", 0.0);
+
+  if (!js_bruto(resp, NULL, "config", rawCfg, sizeof rawCfg) || rawCfg[0] != '{') {
+    return 1;
+  }
+
+  out->lancamentos = bcCatLerBool(rawCfg, NULL, "lancamentos", 1);
+  out->momento = bcCatLerBool(rawCfg, NULL, "momento", 1);
+  out->sazonal = bcCatLerBool(rawCfg, NULL, "sazonal", 1);
+  out->tempoAtivo = bcCatLerBool(rawCfg, NULL, "tempoAtivo", 0);
+  out->tempoRapidos = bcCatLerBool(rawCfg, NULL, "tempoRapidos", 1);
+  out->tempoMini = bcCatLerBool(rawCfg, NULL, "tempoMini", 1);
+  out->tempoEpicos = bcCatLerBool(rawCfg, NULL, "tempoEpicos", 1);
+  out->streamingAtivo = bcCatLerBool(rawCfg, NULL, "streamingAtivo", 0);
+  out->streamingMovies = bcCatLerBool(rawCfg, NULL, "streamingMovies", 1);
+  out->streamingSeries = bcCatLerBool(rawCfg, NULL, "streamingSeries", 1);
+  out->tvRowLimit = (int)js_num(rawCfg, NULL, "tvRowLimit", 7.0);
+  {
+    long long cfgTs = (long long)js_num(rawCfg, NULL, "updatedAt", 0.0);
+    if (cfgTs > out->updatedAt) out->updatedAt = cfgTs;
+  }
+  if (js_tem(rawCfg, NULL, "streamingPlatforms")) {
+    unsigned mask = 0;
+    pArr = js_array(rawCfg, NULL, "streamingPlatforms");
+    while (pArr && *pArr == '"') {
+      char slug[40];
+      if (js_cadeia(pArr, slug, sizeof slug)) {
+        for (char *q = slug; *q; q++) *q = (char)tolower((unsigned char)*q);
+        int bit = bcCatSlugParaBit(slug);
+        if (bit >= 0) mask |= (1u << bit);
+      }
+      const char *fimStr = pArr + 1;
+      while (*fimStr && *fimStr != '"') {
+        if (*fimStr == '\\' && fimStr[1]) fimStr++;
+        fimStr++;
+      }
+      if (*fimStr == '"') fimStr++;
+      pArr = js_prox(fimStr);
+    }
+    out->streamingMask = mask;
+  }
+  return 1;
+}
+
+static void puxarBcCatalogos(int perfil, uint64_t sessao) {
+  char tok[96], url[420], authCab[128];
+  const char *base = nuvem_bestcine_url();
+  const char *cab[4];
+  char *resp;
+  int st = 0, hasSaved = 0;
+  AjustesBcCatCfg parsed;
+  if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
+  if (strncmp(tok, "bc_", 3)) return;
+  if (perfil < 1 || perfil > 6) perfil = 1;
+
+  snprintf(url, sizeof url, "%s/api/app/sync/catalogos?profile_id=%d", base, perfil);
+  snprintf(authCab, sizeof authCab, "Authorization: Bearer %s", tok);
+  cab[0] = authCab;
+  cab[1] = "Accept: application/json";
+  cab[2] = "Cache-Control: no-store";
+  cab[3] = NULL;
+  resp = rede_baixar_st(url, 15, cab, &st);
+  memset(tok, 0, sizeof tok);
+  memset(authCab, 0, sizeof authCab);
+  if (resp && st >= 200 && st < 300) {
+    if (bcCatParseResposta(resp, &parsed, &hasSaved, NULL)) {
+      pthread_mutex_lock(&bcCatTrava);
+      bcCatRem = parsed;
+      bcCatRemHasSaved = hasSaved;
+      bcCatRemPerfil = perfil;
+      bcCatRemSessao = sessao;
+      bcCatRemTem = 1;
+      pthread_mutex_unlock(&bcCatTrava);
+    }
+  }
+  free(resp);
+}
+
+typedef struct {
+  int perfil;
+  uint64_t sessao;
+  char tok[96];
+  char url[420];
+  char *corpo;
+} BcCatPushArg;
+
+static void *bcCatPushFio(void *u) {
+  BcCatPushArg *arg = (BcCatPushArg *)u;
+  char authCab[128];
+  const char *cab[4];
+  int st = 0, hasSaved = 0, ignoredStale = 0;
+  char *resp;
+  AjustesBcCatCfg parsed;
+  if (!arg) return NULL;
+  snprintf(authCab, sizeof authCab, "Authorization: Bearer %s", arg->tok);
+  cab[0] = authCab;
+  cab[1] = "Accept: application/json";
+  cab[2] = "Cache-Control: no-store";
+  cab[3] = NULL;
+  resp = rede_postar_st(arg->url, 15, cab, arg->corpo ? arg->corpo : "{}", &st);
+  if (resp && st >= 200 && st < 300 && bcCatParseResposta(resp, &parsed, &hasSaved, &ignoredStale)) {
+    pthread_mutex_lock(&bcCatTrava);
+    if (ignoredStale && parsed.updatedAt > 0) {
+      bcCatRem = parsed;
+      bcCatRemHasSaved = 1;
+      bcCatRemPerfil = arg->perfil;
+      bcCatRemSessao = arg->sessao;
+      bcCatRemTem = 1;
+    } else if (parsed.updatedAt > 0) {
+      bcCatPushTs = parsed.updatedAt;
+      bcCatPushTsPerfil = arg->perfil;
+      bcCatPushTsTem = 1;
+    }
+    pthread_mutex_unlock(&bcCatTrava);
+  }
+  free(resp);
+  free(arg->corpo);
+  memset(arg->tok, 0, sizeof arg->tok);
+  memset(authCab, 0, sizeof authCab);
+  free(arg);
+  return NULL;
+}
+
+void sync_bc_cat_empurrar(void) {
+  static const char *const BC_STR_SLUGS[8] = {
+    "netflix", "prime", "disney", "max", "globoplay", "appletv", "paramount", "crunchyroll"
+  };
+  char tok[96];
+  const char *base = nuvem_bestcine_url();
+  AjustesBcCatCfg cfg;
+  Jsw w;
+  BcCatPushArg *arg;
+  pthread_t th;
+  int pid;
+  if (!base || !base[0] || !sessao_bc_token_copiar(tok, sizeof tok)) return;
+  if (strncmp(tok, "bc_", 3)) return;
+  pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
+  ajustes_bc_cat_ler_cfg(&cfg);
+  if (cfg.updatedAt <= 0) cfg.updatedAt = (long long)time(NULL) * 1000LL;
+
+  jsw_iniciar(&w);
+  jsw_obj_ini(&w);
+  jsw_ci(&w, "profile_id", pid);
+  jsw_chave(&w, "config");
+  jsw_obj_ini(&w);
+  // Omite propositalmente defaultHomeCatalogs para preservar a configuracao do PC/Mobile.
+  jsw_cb(&w, "lancamentos", cfg.lancamentos);
+  jsw_cb(&w, "momento", cfg.momento);
+  jsw_cb(&w, "sazonal", cfg.sazonal);
+  jsw_cb(&w, "tempoAtivo", cfg.tempoAtivo);
+  jsw_cb(&w, "tempoRapidos", cfg.tempoRapidos);
+  jsw_cb(&w, "tempoMini", cfg.tempoMini);
+  jsw_cb(&w, "tempoEpicos", cfg.tempoEpicos);
+  jsw_cb(&w, "streamingAtivo", cfg.streamingAtivo);
+  jsw_cb(&w, "streamingMovies", cfg.streamingMovies);
+  jsw_cb(&w, "streamingSeries", cfg.streamingSeries);
+  jsw_chave(&w, "streamingPlatforms");
+  jsw_arr_ini(&w);
+  for (int bi = 0; bi < 8; bi++) {
+    if (cfg.streamingMask & (1u << bi)) jsw_str(&w, BC_STR_SLUGS[bi]);
+  }
+  jsw_arr_fim(&w);
+  jsw_ci(&w, "tvRowLimit", cfg.tvRowLimit);
+  jsw_ci(&w, "updatedAt", cfg.updatedAt);
+  jsw_obj_fim(&w);
+  jsw_obj_fim(&w);
+  if (!jsw_texto_final(&w)) { jsw_livre(&w); memset(tok, 0, sizeof tok); return; }
+
+  arg = (BcCatPushArg *)calloc(1, sizeof *arg);
+  if (!arg) { jsw_livre(&w); memset(tok, 0, sizeof tok); return; }
+  arg->perfil = pid;
+  arg->sessao = nv_perfil_sessao_ler();
+  snprintf(arg->tok, sizeof arg->tok, "%s", tok);
+  snprintf(arg->url, sizeof arg->url, "%s/api/app/sync/catalogos", base);
+  arg->corpo = strdup(jsw_texto_final(&w));
+  jsw_livre(&w);
+  memset(tok, 0, sizeof tok);
+  if (!arg->corpo) { free(arg); return; }
+
+  if (pthread_create(&th, NULL, bcCatPushFio, arg) == 0) pthread_detach(th);
+  else { free(arg->corpo); memset(arg->tok, 0, sizeof arg->tok); free(arg); }
+}
+
+static void bcCatDrenar(void) {
+  AjustesBcCatCfg rem;
+  int temRem = 0, hasSaved = 0, remPerfil = 0;
+  uint64_t remSessao = 0;
+  int temPushTs = 0, pushTsPerfil = 0;
+  long long pushTs = 0;
+
+  pthread_mutex_lock(&bcCatTrava);
+  if (bcCatPushTsTem) {
+    temPushTs = 1;
+    pushTs = bcCatPushTs;
+    pushTsPerfil = bcCatPushTsPerfil;
+    bcCatPushTsTem = 0;
+  }
+  if (bcCatRemTem) {
+    temRem = 1;
+    rem = bcCatRem;
+    hasSaved = bcCatRemHasSaved;
+    remPerfil = bcCatRemPerfil;
+    remSessao = bcCatRemSessao;
+    bcCatRemTem = 0;
+  }
+  pthread_mutex_unlock(&bcCatTrava);
+
+  if (temPushTs && pushTs > 0) {
+    ajustes_bc_cat_registrar_ts(pushTsPerfil, pushTs);
+  }
+  if (!temRem) return;
+  if (remPerfil != perfis_ativo() || remSessao != nv_perfil_sessao_ler()) return;
+
+  {
+    AjustesBcCatCfg loc;
+    ajustes_bc_cat_ler_cfg(&loc);
+    if (hasSaved && (rem.updatedAt > loc.updatedAt || loc.updatedAt <= 0)) {
+      if (ajustes_bc_cat_aplicar_remoto(&rem, remPerfil)) {
+        printf("[sync] Catalogos Inteligentes + limite TV (%d) aplicados da nuvem (p%d)\n",
+               rem.tvRowLimit, remPerfil);
+        fflush(stdout);
+        desc_repetir_silencioso();
+      }
+    } else if ((!hasSaved && (loc.updatedAt > 0 || !ajustes_bc_cat_eh_padrao(&loc))) ||
+               (hasSaved && loc.updatedAt > rem.updatedAt)) {
+      sync_bc_cat_empurrar();
+    }
+  }
+}
 // A ENTREGA DO FIO DE SYNC PARA O PRINCIPAL (#203). `fioPronto` e
 // `addonsCedo` sao porteiras: o fio enche buffers (catHomeBlob, colBlob,
 // addonsRem...) e SO DEPOIS liga a porteira; o principal ve a porteira e
@@ -1565,6 +1853,7 @@ static void *rodar(void *u) {
   if (!progresso) nProgresso = progressoPuxar(perfilDoCiclo, sessaoDoCiclo);
   puxarCredenciais();
   puxarSoLeitura();
+  puxarBcCatalogos(perfilDoCiclo, sessaoDoCiclo);
   // Somente estes dois corpos passam ao principal. Os pushes nao os leem;
   // ajustesBlob, credenciais e as demais caixas conservam a porteira final.
   PRONTO_PUBLICAR(estruturaCedo, 1);
@@ -1766,6 +2055,38 @@ static int aplicarEstruturaDaConta(int medir) {
       catordem_cache_gravar(perfis_ativo(), sessao_usuario(), catHomeBlob);
       if (catordem_tem_ocultar_nao_lancados())
         ajustes_definir_ocultar_nao_lancados(catordem_ocultar_nao_lancados());
+      {
+        long long remTs = catordem_updated_at();
+        if (remTs > 0) {
+          int pid = perfis_ativo();
+          char arq[40], *txt, buf[32];
+          long long prevTs = 0;
+          if (pid < 1 || pid > 6) pid = 1;
+          snprintf(arq, sizeof arq, "bc-home-ord-ts-p%d.txt", pid);
+          txt = dados_ler(arq);
+          if (txt) { prevTs = strtoll(txt, NULL, 10); free(txt); }
+          if (remTs > prevTs) {
+            int nc = catordem_n();
+            if (nc > 0) {
+              const char **ch = (const char **)calloc((size_t)nc, sizeof(const char *));
+              int *oc = (int *)calloc((size_t)nc, sizeof(int));
+              if (ch && oc) {
+                for (int ci = 0; ci < nc; ci++) {
+                  ch[ci] = catordem_chave(ci);
+                  oc[ci] = catordem_oculta(ch[ci], ch[ci]);
+                }
+                fil_aplicar_ordem_nuvem(ch, oc, nc);
+              }
+              free(ch);
+              free(oc);
+            } else {
+              fil_aplicar_ordem_nuvem(NULL, NULL, 0);
+            }
+            snprintf(buf, sizeof buf, "%lld\n", remTs);
+            dados_gravar(arq, buf);
+          }
+        }
+      }
       // `hide_catalog_underline` e lido e NAO aplicado: nao ha sublinhado de
       // catalogo desenhado neste app. Ler ja evita confundir "a conta nao
       // mandou" com "a conta mandou false" quando a fileira ganhar rotulo.
@@ -1792,6 +2113,7 @@ static int aplicarEstruturaDaConta(int medir) {
 
 void sync_passo(unsigned agoraMs) {
   if (sessao_logada()) desc_sessao_passo();
+  bcCatDrenar();
   // Consome apenas uma resposta da conta/perfil que a pediu. A rede segue no
   // mesmo fio de sempre; uma colecao lenta nao segura o progresso recebido.
   if (PRONTO_LER(progressoCedo)) {
@@ -2358,6 +2680,9 @@ int sync_empurrar_credencial(const char *provider, const char *credJson) {
 
 void sync_reaplicar_ajustes(void) {
   ajustesTemLocal = 0;
+  pthread_mutex_lock(&bcCatTrava);
+  bcCatRemTem = 0;
+  pthread_mutex_unlock(&bcCatTrava);
   cat_historico_contexto(sessao_usuario(), perfis_ativo());
   // A conta ou o perfil ativo mudou: solta pins dos dois grupos para que cada
   // superfície publique em seguida o conjunto pertencente ao novo contexto.
@@ -2504,6 +2829,16 @@ void sync_proteger_ajustes_locais(void) {
 
 void sync_esquecer_usuario(void) {
   ajustesTemLocal = 0;
+  pthread_mutex_lock(&bcCatTrava);
+  bcCatRemTem = 0;
+  bcCatPushTsTem = 0;
+  pthread_mutex_unlock(&bcCatTrava);
+  ajustes_bc_cat_esquecer();
+  for (int pi = 1; pi <= 6; pi++) {
+    char arq[40];
+    snprintf(arq, sizeof arq, "bc-home-ord-ts-p%d.txt", pi);
+    dados_apagar(arq);
+  }
   // Reject old worker publications before any private cache is purged.
   perfis_invalidar_sessao();
   cat_historico_contexto("", 0);

@@ -1972,7 +1972,9 @@ static void erroSemFonte(void) {
     // So ha torrent na lista e o automatico nao toca P2P (sem peers a TV
     // ficaria parada). A folha toca.
     player_erro_fonte_motivo(i18n("As fontes desta lista são P2P (torrent)"),
-        i18n("Abra Fontes e escolha uma: ela toca pelo servidor P2P."));
+        p2p_usa_motor()
+            ? i18n("Abra Fontes e escolha uma: ela toca pelo P2P nativo desta TV.")
+            : i18n("Abra Fontes e escolha uma: ela toca pelo servidor P2P."));
   } else if (!canal && stream_torrents_para_p2p() > 0) {
     // #486/#505: fontes descartadas por falta de debrid ou por P2P desligado
     // (o notWebReady do .tpk — debrid nao o traz de volta). So com a lista

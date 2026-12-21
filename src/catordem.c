@@ -33,6 +33,7 @@ static Banca *alvo = &bancas[0];   // onde add* escreve (so durante a leitura)
 static pthread_mutex_t trava = PTHREAD_MUTEX_INITIALIZER;
 static int  temOrdem;
 static int  temNLanc, valNLanc, temSublinhado, valSublinhado;
+static long long updatedAtMs;
 static unsigned revisao;
 unsigned catordem_revisao(void) {
   unsigned r;
@@ -118,6 +119,7 @@ static int chaveDoItem(const char *ini, const char *fim, char *dst, size_t tam) 
   if (!js_texto(ini, fim, "catalog_id", cat, sizeof cat))
     js_texto(ini, fim, "catalogId", cat, sizeof cat);
   if (!addon[0] || !tipo[0] || !cat[0]) return 0;
+  if (!strcmp(addon, "bestcine_streaming_br")) snprintf(addon, sizeof addon, "bestcine_tmdb_br");
   minusculas(tipo);
   snprintf(dst, tam, "%s_%s_%s", addon, tipo, cat);
   return 1;
@@ -291,10 +293,12 @@ int catordem_ler(const char *resposta) {
       suNovo = 1; vsuNovo = strstr(b, "true") != NULL;
     } }
 
+  long long tsNovo = (long long)js_num(blob, fim, "updated_at", 0.0);
   if (nOrdem != nAntesOrdem || nOcultos != nAntesOcultos || assinaturaLida() != antes) mudou = 1;
   if (nlAntes != nlNovo || vnlAntes != vnlNovo ||
       suAntes != suNovo || vsuAntes != vsuNovo) mudou = 1;
   pthread_mutex_lock(&trava);
+  if (tsNovo > 0 && tsNovo != updatedAtMs) { updatedAtMs = tsNovo; mudou = 1; }
   vivo = alvo;
   temOrdem = nOrdem > 0 || nOcultos > 0;
   temNLanc = nlNovo; valNLanc = vnlNovo; temSublinhado = suNovo; valSublinhado = vsuNovo;
@@ -332,6 +336,25 @@ const char *catordem_chave(int i) {
   const char *r = "";
   pthread_mutex_lock(&trava);
   if (i >= 0 && i < vivo->no) r = vivo->ord[i];
+  pthread_mutex_unlock(&trava);
+  return r;
+}
+
+long long catordem_updated_at(void) {
+  long long v;
+  pthread_mutex_lock(&trava); v = updatedAtMs; pthread_mutex_unlock(&trava);
+  return v;
+}
+
+int catordem_contem_prefixo(const char *prefixo) {
+  int i, r = 0;
+  size_t len;
+  if (!prefixo || !prefixo[0]) return 0;
+  len = strlen(prefixo);
+  pthread_mutex_lock(&trava);
+  for (i = 0; i < vivo->no; i++) {
+    if (!strncmp(vivo->ord[i], prefixo, len)) { r = 1; break; }
+  }
   pthread_mutex_unlock(&trava);
   return r;
 }
@@ -380,6 +403,7 @@ void catordem_esquecer(void) {
   pthread_mutex_lock(&trava);
   revisao++;
   temOrdem = 0;
+  updatedAtMs = 0;
   temNLanc = valNLanc = temSublinhado = valSublinhado = 0;
   memset(bancas, 0, sizeof bancas);   // zera as duas: n=0 e sem chave de quem saiu
   pthread_mutex_unlock(&trava);

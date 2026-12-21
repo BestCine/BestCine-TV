@@ -42,6 +42,8 @@ unsigned catordem_revisao(void);
 int         catordem_tem_ordem(void);
 int         catordem_n(void);
 const char *catordem_chave(int i);        // "" fora da faixa
+long long   catordem_updated_at(void);
+int         catordem_contem_prefixo(const char *prefixo);
 
 // 1 quando a conta desligou esta fileira. Confere as DUAS chaves como o web:
 // a curta (<addonId>_<tipo>_<catalogoId>) e a de desativar, que carrega a URL

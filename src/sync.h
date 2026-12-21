@@ -221,6 +221,9 @@ struct PerfilDados;
 int sync_perfil_bestcine(int perfil, const char *nome, const char *email,
                          const char *avatar, struct PerfilDados *saida);
 
+// Envia Catalogos Inteligentes + limite de fileiras desta TV para a conta BestCine.
+void sync_bc_cat_empurrar(void);
+
 void sync_encerrar(void);
 
 #endif

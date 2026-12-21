@@ -4596,8 +4596,9 @@ static int ordenarCandidatos(Decl *decls, int nDecl, int *ordem, int nFixas,
     nOrdem = q;
     // Mantem catalogos nativos BestCine ativados na TV na frente dos addons
     // externos vindos da ordem remota da Conta Nuvio (preservando a ordem
-    // relativa entre eles); se o usuario reordenou na TV, fil_unir() abaixo vence.
-    if (!fil_tem_ordem() && nOrdem > 1) {
+    // relativa entre eles) apenas quando a ordem remota nao posiciona
+    // explicitamente os catalogos BestCine (ex.: /sync ou BestCine PC/Mobile).
+    if (!fil_tem_ordem() && !catordem_contem_prefixo("bestcine_tmdb_br_") && nOrdem > 1) {
       int reord[DECL_MAX], w = 0;
       for (j = 0; j < nOrdem; j++)
         if (decls[ordem[j]].base[0] && !strcmp(decls[ordem[j]].base, BC_TMDB_CAT_BASE))

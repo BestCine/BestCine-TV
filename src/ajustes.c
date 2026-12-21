@@ -3713,6 +3713,180 @@ unsigned ajustes_bc_str_mascara(void) {
   if (lig(AJ_BC_STR_CRUNCHYROLL)) m |= (1u << 7);
   return m;
 }
+
+static void bcCatTsArq(int perfil, char *dst, size_t tam) {
+  if (perfil < 1 || perfil > 6) perfil = 1;
+  snprintf(dst, tam, "bc-cat-ts-p%d.txt", perfil);
+}
+
+static long long bcCatTsLer(int perfil) {
+  char arq[32], *txt;
+  long long ts = 0;
+  bcCatTsArq(perfil, arq, sizeof arq);
+  txt = dados_ler(arq);
+  if (txt) {
+    ts = strtoll(txt, NULL, 10);
+    if (ts < 0) ts = 0;
+    free(txt);
+  }
+  return ts;
+}
+
+static void bcCatTsGravar(int perfil, long long ts) {
+  char arq[32], buf[32];
+  if (ts < 0) ts = 0;
+  bcCatTsArq(perfil, arq, sizeof arq);
+  snprintf(buf, sizeof buf, "%lld\n", ts);
+  dados_gravar(arq, buf);
+}
+
+static void bcCatMarcarLocalEEnviar(void) {
+  int pid = perfis_ativo();
+  long long prev, agora;
+  if (pid < 1 || pid > 6) pid = 1;
+  prev = bcCatTsLer(pid);
+  agora = (long long)time(NULL) * 1000LL;
+  if (agora <= prev) agora = prev + 1LL;
+  bcCatTsGravar(pid, agora);
+  sync_bc_cat_empurrar();
+}
+
+void ajustes_bc_cat_ler_cfg(AjustesBcCatCfg *out) {
+  int pid, tipo, lim;
+  if (!out) return;
+  memset(out, 0, sizeof *out);
+  pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
+  tipo = ajustes_bc_str_tipo();
+  lim = fil_limite_gravado();
+  if (lim < FIL_LIMITE_MIN) lim = FIL_LIMITE_MIN;
+  if (lim > FIL_LIMITE_MAX_TV) lim = FIL_LIMITE_MAX_TV;
+  out->lancamentos = lig(AJ_BC_LANCAMENTOS);
+  out->momento = lig(AJ_BC_MOMENTO);
+  out->sazonal = lig(AJ_BC_SAZONAL);
+  out->tempoAtivo = lig(AJ_BC_TEMPO_ATIVO);
+  out->tempoRapidos = lig(AJ_BC_TEMPO_RAPIDOS);
+  out->tempoMini = lig(AJ_BC_TEMPO_MINI);
+  out->tempoEpicos = lig(AJ_BC_TEMPO_EPICOS);
+  out->streamingAtivo = lig(AJ_BC_STR_ATIVO);
+  out->streamingMovies = (tipo != 2) ? 1 : 0;
+  out->streamingSeries = (tipo != 1) ? 1 : 0;
+  out->streamingMask = ajustes_bc_str_mascara();
+  out->tvRowLimit = lim;
+  out->updatedAt = bcCatTsLer(pid);
+}
+
+int ajustes_bc_cat_eh_padrao(const AjustesBcCatCfg *c) {
+  if (!c) return 1;
+  return c->lancamentos == 1 &&
+         c->momento == 1 &&
+         c->sazonal == 1 &&
+         c->tempoAtivo == 0 &&
+         c->streamingAtivo == 0 &&
+         c->streamingMovies == 1 &&
+         c->streamingSeries == 1 &&
+         c->tvRowLimit == FIL_LIMITE_PADRAO;
+}
+
+void ajustes_bc_cat_registrar_ts(int perfil, long long ts) {
+  long long atual;
+  if (perfil < 1 || perfil > 6 || ts <= 0) return;
+  atual = bcCatTsLer(perfil);
+  if (ts > atual) bcCatTsGravar(perfil, ts);
+}
+
+void ajustes_bc_cat_esquecer(void) {
+  char arq[32];
+  for (int i = 1; i <= 6; i++) {
+    bcCatTsArq(i, arq, sizeof arq);
+    dados_apagar(arq);
+  }
+}
+
+int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
+  static const char *const BC_STR_SLUGS[8] = {
+    "netflix", "prime", "disney", "max", "globoplay", "appletv", "paramount", "crunchyroll"
+  };
+  int pid, tipoNovo, limAtual, limAlvo, mudou = 0, mudouAj = 0;
+  long long localTs;
+  if (!rem) return 0;
+  pid = perfis_ativo();
+  if (pid < 1 || pid > 6) pid = 1;
+  if (perfil > 0 && perfil != pid) return 0;
+  localTs = bcCatTsLer(pid);
+  if (localTs > 0 && rem->updatedAt > 0 && rem->updatedAt <= localTs) return 0;
+
+  {
+    int nv;
+#define BC_APLICAR_BOOL(op, flag) do { \
+      nv = (flag) ? 0 : 1; \
+      if (valor[(op)] != nv) { valor[(op)] = nv; mudou = 1; mudouAj = 1; } \
+    } while (0)
+    BC_APLICAR_BOOL(AJ_BC_LANCAMENTOS, rem->lancamentos);
+    BC_APLICAR_BOOL(AJ_BC_MOMENTO, rem->momento);
+    BC_APLICAR_BOOL(AJ_BC_SAZONAL, rem->sazonal);
+    BC_APLICAR_BOOL(AJ_BC_TEMPO_ATIVO, rem->tempoAtivo);
+    BC_APLICAR_BOOL(AJ_BC_TEMPO_RAPIDOS, rem->tempoRapidos);
+    BC_APLICAR_BOOL(AJ_BC_TEMPO_MINI, rem->tempoMini);
+    BC_APLICAR_BOOL(AJ_BC_TEMPO_EPICOS, rem->tempoEpicos);
+    BC_APLICAR_BOOL(AJ_BC_STR_ATIVO, rem->streamingAtivo);
+    for (int bi = 0; bi < 8; bi++) {
+      BC_APLICAR_BOOL(AJ_BC_STR_NETFLIX + bi, (rem->streamingMask & (1u << bi)) != 0);
+    }
+#undef BC_APLICAR_BOOL
+  }
+
+  if (rem->streamingMovies && rem->streamingSeries) tipoNovo = 0;
+  else if (rem->streamingMovies) tipoNovo = 1;
+  else if (rem->streamingSeries) tipoNovo = 2;
+  else tipoNovo = 0;
+  if (valor[AJ_BC_STR_TIPO] != tipoNovo) {
+    valor[AJ_BC_STR_TIPO] = tipoNovo;
+    mudou = 1;
+    mudouAj = 1;
+  }
+
+  if (rem->lancamentos) {
+    fil_desocultar_chave("bestcine_tmdb_br_movie_lancamentos_filmes");
+    fil_desocultar_chave("bestcine_tmdb_br_series_lancamentos_series");
+  }
+  if (rem->momento) fil_desocultar_chave("bestcine_tmdb_br_movie_sessao_momento");
+  if (rem->sazonal) fil_desocultar_chave("bestcine_tmdb_br_movie_especial_sazonal");
+  if (rem->tempoAtivo) {
+    if (rem->tempoRapidos) fil_desocultar_chave("bestcine_tmdb_br_movie_tempo_rapidos");
+    if (rem->tempoMini)    fil_desocultar_chave("bestcine_tmdb_br_series_tempo_miniseries");
+    if (rem->tempoEpicos)  fil_desocultar_chave("bestcine_tmdb_br_movie_tempo_epicos");
+  }
+  if (rem->streamingAtivo) {
+    for (int bi = 0; bi < 8; bi++) {
+      char ch[96];
+      if (!(rem->streamingMask & (1u << bi))) continue;
+      if (tipoNovo != 2) {
+        snprintf(ch, sizeof ch, "bestcine_tmdb_br_movie_%s", BC_STR_SLUGS[bi]);
+        fil_desocultar_chave(ch);
+      }
+      if (tipoNovo != 1) {
+        snprintf(ch, sizeof ch, "bestcine_tmdb_br_series_%s", BC_STR_SLUGS[bi]);
+        fil_desocultar_chave(ch);
+      }
+    }
+  }
+
+  limAlvo = rem->tvRowLimit;
+  if (limAlvo < FIL_LIMITE_MIN) limAlvo = FIL_LIMITE_MIN;
+  if (limAlvo > FIL_LIMITE_MAX_TV) limAlvo = FIL_LIMITE_MAX_TV;
+  limAtual = fil_limite_gravado();
+  if (limAtual != limAlvo && !(fil_limite_ilimitado(limAtual) && limAlvo == FIL_LIMITE_MAX_TV)) {
+    fil_definir_limite(limAlvo);
+    valor[AJ_FIL_LIMITE] = fil_limite_gravado();
+    fil_confirmar_limite();
+    mudou = 1;
+  }
+
+  if (mudouAj) gravar();
+  if (rem->updatedAt > 0) bcCatTsGravar(pid, rem->updatedAt);
+  return mudou;
+}
 int ajustes_hero_cheio(void)          { return lig(AJ_HERO_CHEIO); }
 int ajustes_hero_sinopse_grande(void) { return valor[AJ_HERO_SINOPSE_TAM] == 1 || ajustes_hero_tamanho() > 0; }
 float ajustes_hero_escala_logo(void) { static const float e[3] = { 1.0f, 1.25f, 1.5f }; return e[ajustes_hero_tamanho()]; }
@@ -6649,6 +6823,7 @@ void ajustes_perfil_esquecer(void) {
   for (i = 1; i <= 32; i++) { nomePerfil(nome, sizeof nome, i); dados_apagar(nome); }
   fonteregra_perfil_esquecer();
   provedoresPrivadosEsquecer();
+  ajustes_bc_cat_esquecer();
   if (valor[AJ_COLECAO_EXIBICAO] != 0) { valor[AJ_COLECAO_EXIBICAO] = 0; gravar(); }
   dados_apagar("ajustes-escopo.txt");
   dados_apagar("ajustes.txt.pre21");
@@ -10038,6 +10213,7 @@ static int definirValorDireto(int op, int novo) {
     fil_ajustar_limite(novo);
     valor[op] = fil_limite_gravado();
     fil_confirmar_limite();
+    bcCatMarcarLocalEEnviar();
   }
   if (op == AJ_LEG_LINGUA || op == AJ_LEG_LINGUA2 || op == AJ_AUD_LINGUA || op == AJ_AUD_LINGUA2) aplicarIdioma(op);
   if (op == AJ_IDIOMA) { idiomaEscolhido(); desc_repetir(); }
@@ -10132,6 +10308,7 @@ static int definirValorDireto(int op, int novo) {
         valor[AJ_FIL_LIMITE] = fil_limite_gravado();
       }
     }
+    bcCatMarcarLocalEEnviar();
     desc_repetir();
   }
   // Picking 4K again = try again: forget that this TV did not hold it.

@@ -6,7 +6,7 @@
 #define BC_SIDE_Y      34.0f
 #define BC_SIDE_W     344.0f
 #define BC_SIDE_H    1012.0f
-#define BC_CAT_TOP    124.0f
+#define BC_CAT_TOP    128.0f
 #define BC_CAT_BOT   1024.0f
 #define BC_CAT_ROW     56.0f
 #define BC_CAT_GAP      6.0f
@@ -1181,18 +1181,24 @@ static void bcGradeDesenhar(float a, Uint32 agora) {
 
     // Cabecalho da sidebar
     {
-      GfxRect icoBox = { side.x + 20.0f, side.y + 20.0f, 44.0f, 44.0f };
+      GfxRect icoBox = { side.x + 20.0f, side.y + 22.0f, 44.0f, 44.0f };
       TxtLinha tit = txt_linha(TXT_HEADLINE, "TV ao Vivo", 244, 246, 250, 255);
       char sub[64];
       TxtLinha st;
-      gfx_cor(icoBox, 12.0f / icoBox.h, 0.118f, 0.420f, 1.0f, 0.22f * a);
-      gfx_icone((GfxRect){ icoBox.x + 9.0f, icoBox.y + 9.0f, 26.0f, 26.0f },
-                "aj_tv-minimal-play", 0.35f, 0.65f, 1.0f, a);
-      txt_desenhar_alpha(tit, icoBox.x + 56.0f, icoBox.y - 2.0f, a);
+      float gap = 2.0f, blocoH, titY, subY;
       if (estado == G_BAIXANDO && nCanais == 0) snprintf(sub, sizeof sub, "Carregando canais…");
       else snprintf(sub, sizeof sub, "%d canais", nCanais);
       st = txt_linha(TXT_MINI, sub, 148, 163, 184, 255);
-      txt_desenhar_alpha(st, icoBox.x + 56.0f, icoBox.y + 30.0f, a);
+      blocoH = (float)tit.h + gap + (float)st.h;
+      titY = side.y + ((BC_CAT_TOP - side.y) - blocoH) * 0.5f - 2.0f;
+      if (titY < side.y + 10.0f) titY = side.y + 10.0f;
+      subY = titY + (float)tit.h + gap;
+      icoBox.y = titY + (blocoH - icoBox.h) * 0.5f;
+      gfx_cor(icoBox, 12.0f / icoBox.h, 0.118f, 0.420f, 1.0f, 0.22f * a);
+      gfx_icone((GfxRect){ icoBox.x + 9.0f, icoBox.y + 9.0f, 26.0f, 26.0f },
+                "aj_tv-minimal-play", 0.35f, 0.65f, 1.0f, a);
+      txt_desenhar_alpha(tit, icoBox.x + 56.0f, titY, a);
+      txt_desenhar_alpha(st, icoBox.x + 56.0f, subY, a);
     }
 
     // Lista rolavel de categorias
