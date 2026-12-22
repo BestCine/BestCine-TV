@@ -80,6 +80,7 @@ static unsigned hashAjustes(void) {
   h = hashBytes(h, &(int){ajustes_posteres_deitados()}, sizeof(int));
   h = hashBytes(h, &(int){ajustes_rotulos_poster()}, sizeof(int));
   h = hashBytes(h, &(int){ajustes_hero_fonte()}, sizeof(int));
+  h = hashBytes(h, &(int){ajustes_bc_default_home()}, sizeof(int));
   h = hashBytes(h, &(int){ajustes_bc_lancamentos()}, sizeof(int));
   h = hashBytes(h, &(int){ajustes_bc_momento()}, sizeof(int));
   h = hashBytes(h, &(int){ajustes_bc_sazonal()}, sizeof(int));
@@ -221,12 +222,11 @@ const char *homeestado_mudancas_texto(int m, char *buf, unsigned tam) {
   return buf;
 }
 
-// `snap=2` (#195): snapshot gravado ate a 1.6.2 podia ter perdido a chave de um
-// catalogo que falhou ou veio vazio naquela volta, e a montagem de entao so
-// pedia chave do snapshot. Mudar o texto recusa esses arquivos UMA vez; o
-// primeiro arranque monta sem snapshot e grava um no formato novo.
+// `snap=3`: invalida snapshots anteriores que fixaram Filmes/Series Populares
+// no fim da ordem padrao, e garante reconstrucao limpa apos mudanca na ordem
+// padrao nativa do BestCine.
 static void contextoTexto(const HomeContexto *c, char *out, size_t tam) {
-  snprintf(out, tam, "%s|snap=2|ad=%08x|cfg=%08x.%08x.%08x.%08x", c->identidade,
+  snprintf(out, tam, "%s|snap=3|ad=%08x|cfg=%08x.%08x.%08x.%08x", c->identidade,
            c->addons, c->ajustes, c->fileiras, c->ordemConta, c->colecoes);
 }
 
