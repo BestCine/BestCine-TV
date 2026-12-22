@@ -315,6 +315,7 @@ void sync_bc_cat_empurrar(void) {
   else { free(arg->corpo); memset(arg->tok, 0, sizeof arg->tok); free(arg); }
 }
 
+static void ajustesSincronizarHashLocal(void);
 static void bcCatDrenar(void) {
   AjustesBcCatCfg rem;
   int temRem = 0, hasSaved = 0, remPerfil = 0;
@@ -350,6 +351,7 @@ static void bcCatDrenar(void) {
     ajustes_bc_cat_ler_cfg(&loc);
     if (hasSaved && (rem.updatedAt > loc.updatedAt || loc.updatedAt <= 0)) {
       if (ajustes_bc_cat_aplicar_remoto(&rem, remPerfil)) {
+        ajustesSincronizarHashLocal();
         printf("[sync] Catalogos Inteligentes + limite TV (%d) aplicados da nuvem (p%d)\n",
                rem.tvRowLimit, remPerfil);
         fflush(stdout);
@@ -477,6 +479,11 @@ static void ajustesDetectarMudancas(void) {
   unsigned long long hash = ajustes_sync_hash();
   if (ajustesTemLocal && hash != ajustesUltimoLocal) sync_proteger_ajustes_locais();
   ajustesUltimoLocal = hash; ajustesTemLocal = 1;
+}
+static void ajustesSincronizarHashLocal(void) {
+  if (__atomic_load_n(&ajustesRestaurando, __ATOMIC_ACQUIRE)) return;
+  ajustesUltimoLocal = ajustes_sync_hash();
+  ajustesTemLocal = 1;
 }
 // Flag em disco: a pessoa ja mudou ajustes nesta TV depois do ultimo
 // sync_reaplicar_ajustes. Sem ela, CADA arranque comecava com aplicarAjustes=1
@@ -1349,11 +1356,12 @@ static int puxarAjustesPerfil(const char *corpo) {
             memcpy(novo, v, n);
             novo[n] = 0;
             if (nv_perfil_sessao_travar(sessaoDoCiclo)) {
+              int remotoMudou = !ajustesBlob || strcmp(ajustesBlob, novo) != 0;
               free(ajustesBlob);
               ajustesBlob = novo;
               ajustesBlobGeracao++;
               ajustesBlobPerfil = perfilDoCiclo;
-              temAjustesBlob = aplicarAjustes;
+              temAjustesBlob = aplicarAjustes || (!sujoAjustes && remotoMudou);
               ok = 1;
               nv_perfil_sessao_destravar();
               printf("[sync] blob de ajustes: %d bytes\n", (int)n);
@@ -1431,6 +1439,7 @@ static void empurrarAjustes(void) {
     // Nothing differs from the freshly pulled account blob: skip the upload.
     free(mesclado);
     sujoAjustes = 0;
+    dados_apagar(SY_AJUSTES_LOCAIS);
     nv_perfil_sessao_destravar();
     return;
   }
@@ -1447,6 +1456,7 @@ static void empurrarAjustes(void) {
   if (!nv_perfil_sessao_travar(sessaoDoCiclo)) { free(r); free(mesclado); return; }
   if (ok2xx(r, st)) {
     sujoAjustes = 0;
+    dados_apagar(SY_AJUSTES_LOCAIS);
     free(ajustesBlob);
     ajustesBlob = mesclado;
     ajustesBlobGeracao++;
@@ -1749,6 +1759,7 @@ static void *rodar(void *u) {
                  "{\"p_profile_id\":%d,\"p_platform\":\"home_catalog_shared\"}", perfilDoCiclo);
         temCatHome = puxarCatHome(colCorpo);
       }
+      puxarBcCatalogos(perfilDoCiclo, sessaoDoCiclo);
       PRONTO_PUBLICAR(estruturaCedo, 1);
       cBiblio = puxarBiblioteca(perfilDoCiclo, &bibBlob);
       cBiblio = guardarOuCopia(CC_BIBLIOTECA, perfilDoCiclo, cBiblio, &bibBlob);
@@ -1757,11 +1768,14 @@ static void *rodar(void *u) {
       cVistos = guardarOuCopia(CC_VISTOS, perfilDoCiclo, cVistos, &vistosBlob);
       if (cVistos >= 0) temVistosBlob = 1;
       if (perfilDoCicloAtual()) {
+        empurrarAjustes();
         if (!ajustes_hist_conta()) sujoProgresso = 0;
         else if (syncprog_empurrar_sessao(perfilDoCiclo, sessaoDoCiclo) >= 0) sujoProgresso = 0;
         contapend_enviar();
         contapend_reenviar();
       }
+    } else if (perfilDoCicloAtual()) {
+      puxarBcCatalogos(perfilDoCiclo, sessaoDoCiclo);
     }
     estado = SYNC_PRONTO;
     PRONTO_PUBLICAR(fioPronto, 1);
@@ -2006,6 +2020,12 @@ int sync_periodico(unsigned agoraMs) {
   // Sem nenhum ciclo bem-sucedido ainda, quem manda e quem chamou sync_iniciar
   // — nao adianta insistir por cima de uma falha que o freio ja esta segurando.
   if (!ultimoOk) return 0;
+  // Com ajustes locais pendentes de subida, envia apos debounce leve (15 s)
+  // sem precisar aguardar o ciclo completo de 5 minutos.
+  if (sujoAjustes && !foraHttp && agoraMs - ultimoOk >= 15000u) {
+    sync_iniciar();
+    return 1;
+  }
   // Com o servidor da conta fora do ar, a volta seguinte vem antes: e ela que
   // troca a copia pela resposta de verdade quando ele voltar. O freio de
   // nuvem.c (acima) continua mandando no ritmo das tentativas.
@@ -2042,10 +2062,32 @@ static void spRelatar(void) {
   }
 }
 
+static void aplicarOrdemNuvemEmFileiras(void) {
+  int nc = catordem_n();
+  if (nc > 0) {
+    const char **ch = (const char **)calloc((size_t)nc, sizeof(const char *));
+    int *oc = (int *)calloc((size_t)nc, sizeof(int));
+    if (ch && oc) {
+      for (int ci = 0; ci < nc; ci++) {
+        ch[ci] = catordem_chave(ci);
+        oc[ci] = catordem_oculta(ch[ci], ch[ci]);
+      }
+      fil_aplicar_ordem_nuvem(ch, oc, nc);
+    }
+    free(ch);
+    free(oc);
+  } else {
+    fil_aplicar_ordem_nuvem(NULL, NULL, 0);
+  }
+  ajustesSincronizarHashLocal();
+}
+
 // No fio principal: consome cada corpo uma vez, antes ou no fim do ciclo.
 // Nenhum destes corpos participa de um push; o restante conserva fioPronto.
+// Devolve 0 = nada mudou, 1 = reordenar fileiras ja montadas, 2 = ordem nova
+// da nuvem (precisa tambem recarregar catalogos promovidos/reexibidos).
 static int aplicarEstruturaDaConta(int medir) {
-  int mudou = 0;
+  int mudou = 0, ordemNova = 0;
   int atualizarColecoes = temColBlob || temCatHomeBlob;
   // Uma remontagem por ciclo de sync custaria a home inteira a cada 5 minutos,
   // e o baseline de jank desta TV nao tem essa folga; duas remontagens no mesmo
@@ -2066,24 +2108,10 @@ static int aplicarEstruturaDaConta(int medir) {
           txt = dados_ler(arq);
           if (txt) { prevTs = strtoll(txt, NULL, 10); free(txt); }
           if (remTs > prevTs) {
-            int nc = catordem_n();
-            if (nc > 0) {
-              const char **ch = (const char **)calloc((size_t)nc, sizeof(const char *));
-              int *oc = (int *)calloc((size_t)nc, sizeof(int));
-              if (ch && oc) {
-                for (int ci = 0; ci < nc; ci++) {
-                  ch[ci] = catordem_chave(ci);
-                  oc[ci] = catordem_oculta(ch[ci], ch[ci]);
-                }
-                fil_aplicar_ordem_nuvem(ch, oc, nc);
-              }
-              free(ch);
-              free(oc);
-            } else {
-              fil_aplicar_ordem_nuvem(NULL, NULL, 0);
-            }
+            aplicarOrdemNuvemEmFileiras();
             snprintf(buf, sizeof buf, "%lld\n", remTs);
             dados_gravar(arq, buf);
+            ordemNova = 1;
           }
         }
       }
@@ -2108,7 +2136,7 @@ static int aplicarEstruturaDaConta(int medir) {
   // relying on the next Home draw left the editor on an older snapshot (#233).
   if (atualizarColecoes) colfileiras_sincronizar();
   if (medir) spMarcar(SP_SINCRONIZAR);
-  return mudou;
+  return ordemNova ? 2 : mudou;
 }
 
 void sync_passo(unsigned agoraMs) {
@@ -2149,7 +2177,9 @@ void sync_passo(unsigned agoraMs) {
     __atomic_store_n(&estruturaCedo, 0, __ATOMIC_RELAXED);
     if (nv_perfil_sessao_travar(sessaoDoCiclo)) {
       if (perfilDoCicloAtual()) {
-        if (aplicarEstruturaDaConta(0)) desc_remontar_fileiras();
+        int est = aplicarEstruturaDaConta(0);
+        if (est >= 2) { desc_remontar_fileiras(); desc_repetir_silencioso(); }
+        else if (est) desc_remontar_fileiras();
         PRONTO_PUBLICAR(estruturaSessaoAplicada, sessaoDoCiclo);
         PRONTO_PUBLICAR(estruturaPerfilAplicado, perfilDoCiclo);
         PRONTO_PUBLICAR(estruturaAplicada, 1);
@@ -2270,7 +2300,9 @@ void sync_passo(unsigned agoraMs) {
       soFileiras = 1;
     }
   }
-  soFileiras |= aplicarEstruturaDaConta(1);
+  { int estFim = aplicarEstruturaDaConta(1);
+    if (estFim >= 2) { soFileiras = 1; remontar = 1; }
+    else if (estFim) soFileiras = 1; }
   // A BIBLIOTECA DA CONTA. Ler e aplicar sao passos separados de proposito:
   // contalib_ler_biblioteca pode RECUSAR a resposta (lista remota vazia com
   // lista guardada — secao 1.6, regra 1), e nesse caso o que ja esta no
@@ -2361,6 +2393,10 @@ void sync_passo(unsigned agoraMs) {
   int blobAplicado = 0, ajustesMudaram = 0;
   if (temAjustesBlob && ajustesBlob && !ajustes_edicao_perfil()) {
     ajustesMudaram = ajustes_aplicar_blob(ajustesBlob);
+    if (catordem_tem_ordem() && catordem_updated_at() > 0) {
+      aplicarOrdemNuvemEmFileiras();
+      desc_remontar_fileiras();
+    }
     blobAplicado = 1;
     // O BLOB NAO E LIBERADO AQUI (mudou em #85): ele e a base da costura que
     // sobe no proximo ciclo. Quem o libera e o pull seguinte, que o substitui,

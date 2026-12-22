@@ -2302,7 +2302,7 @@ void mapa_vizinhos_pedir(const MapaObra *obra, long pessoaPref, const char *tema
 // 5. CLIMAS: o estado.
 
 #define CLIMA_NOME     "explorar-climas.txt"
-#define CLIMA_REMOTO   16
+#define CLIMA_REMOTO   36
 #define CLIMA_KW_TAB   48
 #define CLIMA_TAB      4096    // potencia de 2: titulos distintos do catalogo
 
@@ -2341,21 +2341,25 @@ static void climaFundir(void) {
   for (p = 0; p < climaPub.n; p++) {
     MapaClima *c = &climaPub.c[p];
     const ClimaRemoto *r = &climaRem[c->id];
+    int vistosLista = 0;
     c->carregando = climaIndo == c->id;
-    if (r->n <= 0) continue;
-    c->remoto = 1;
-    c->total += r->total > r->n ? r->total : r->n;
-    for (i = 0; i < r->n && c->n < MAPA_CLIMA_ITENS; i++) {
-      unsigned h = mapa_hash_titulo(r->o[i].titulo);
-      int visto = 0;
-      for (k = 0; k < c->n; k++) if (mapa_hash_titulo(c->itens[k].titulo) == h) break;
-      if (k < c->n) continue;
-      for (k = 0; k < nClimaVistos; k++) if (climaVistos[k] == h) visto = 1;
-      c->itens[c->n] = r->o[i];
-      c->visto[c->n] = (unsigned char)visto;
-      c->n++;
-      if (visto) c->vistos++;
+    if (r->n > 0) {
+      c->remoto = 1;
+      for (i = 0; i < r->n && c->n < MAPA_CLIMA_ITENS; i++) {
+        unsigned h = mapa_hash_titulo(r->o[i].titulo);
+        int visto = 0;
+        for (k = 0; k < c->n; k++) if (mapa_hash_titulo(c->itens[k].titulo) == h) break;
+        if (k < c->n) continue;
+        for (k = 0; k < nClimaVistos; k++) if (climaVistos[k] == h) visto = 1;
+        c->itens[c->n] = r->o[i];
+        c->visto[c->n] = (unsigned char)visto;
+        c->n++;
+      }
     }
+    // Contagem do card bate 100% com o total real listado ao abrir (PARA DESCOBRIR + VOCE JA VIU).
+    for (i = 0; i < c->n; i++) if (c->visto[i]) vistosLista++;
+    c->total = c->n;
+    c->vistos = vistosLista;
   }
 }
 
@@ -2365,7 +2369,7 @@ static void climaCacheLer(const char *idioma) {
   ClimaRemoto *r = NULL;
   long long agora = (long long)time(NULL);
   if (!txt) return;
-  snprintf(esperado, sizeof esperado, "NVCLIMA 2\nL\t%s\n", idioma);
+  snprintf(esperado, sizeof esperado, "NVCLIMA 3\nL\t%s\n", idioma);
   if (strncmp(txt, esperado, strlen(esperado))) { free(txt); return; }
   pthread_mutex_lock(&travaClima);
   for (linha = txt + strlen(esperado); linha && *linha; linha = prox) {
@@ -2399,7 +2403,7 @@ static void climaCacheGravar(const char *idioma) {
   char *b = malloc(cap);
   int i, j;
   if (!b) return;
-  k += (size_t)snprintf(b + k, cap - k, "NVCLIMA 2\nL\t%s\n", idioma);
+  k += (size_t)snprintf(b + k, cap - k, "NVCLIMA 3\nL\t%s\n", idioma);
   pthread_mutex_lock(&travaClima);
   for (i = 0; i < nClimaKw && k + 256 < cap; i++)
     k += (size_t)snprintf(b + k, cap - k, "W\t%ld\t%s\n", climaKw[i].id, climaKw[i].nome);
@@ -2510,7 +2514,7 @@ static void *climaTrabalhar(void *arg) {
         if (a < nf) r->o[r->n++] = filmes[a++];
         if (b < ns && r->n < CLIMA_REMOTO) r->o[r->n++] = series[b++];
       }
-      r->total = (nf > 0 ? tf : 0) + (ns > 0 ? ts : 0);
+      r->total = r->n;
       r->quando = agora;
     }
     climaIndo = -1;

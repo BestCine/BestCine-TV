@@ -193,7 +193,7 @@ int  mapa_obra_do_catalogo(int indice, MapaObra *o);
 #define MAPA_CLIMA_MOODS    11
 #define MAPA_CLIMA_GENEROS  12
 #define MAPA_CLIMA_N        (MAPA_CLIMA_MOODS + MAPA_CLIMA_GENEROS)
-#define MAPA_CLIMA_ITENS    24
+#define MAPA_CLIMA_ITENS    48
 
 typedef struct {
   int id;               // posicao na tabela editorial (mapa_clima_nome)

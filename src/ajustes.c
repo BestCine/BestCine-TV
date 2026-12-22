@@ -39,6 +39,7 @@
 #include "descoberta.h"
 #include "extras.h"
 #include "notasfontes.h"
+#include "catordem.h"
 #include "fileiras.h"
 #include "herocat_regras.h"
 #include "listas.h"
@@ -3846,16 +3847,19 @@ int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
     mudouAj = 1;
   }
 
+#define BC_DESOCULTAR_SE_PERMITIDO(ch) do { \
+    if (!catordem_oculta((ch), (ch))) fil_desocultar_chave((ch)); \
+  } while (0)
   if (rem->lancamentos) {
-    fil_desocultar_chave("bestcine_tmdb_br_movie_lancamentos_filmes");
-    fil_desocultar_chave("bestcine_tmdb_br_series_lancamentos_series");
+    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_lancamentos_filmes");
+    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_series_lancamentos_series");
   }
-  if (rem->momento) fil_desocultar_chave("bestcine_tmdb_br_movie_sessao_momento");
-  if (rem->sazonal) fil_desocultar_chave("bestcine_tmdb_br_movie_especial_sazonal");
+  if (rem->momento) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_sessao_momento");
+  if (rem->sazonal) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_especial_sazonal");
   if (rem->tempoAtivo) {
-    if (rem->tempoRapidos) fil_desocultar_chave("bestcine_tmdb_br_movie_tempo_rapidos");
-    if (rem->tempoMini)    fil_desocultar_chave("bestcine_tmdb_br_series_tempo_miniseries");
-    if (rem->tempoEpicos)  fil_desocultar_chave("bestcine_tmdb_br_movie_tempo_epicos");
+    if (rem->tempoRapidos) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_tempo_rapidos");
+    if (rem->tempoMini)    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_series_tempo_miniseries");
+    if (rem->tempoEpicos)  BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_tempo_epicos");
   }
   if (rem->streamingAtivo) {
     for (int bi = 0; bi < 8; bi++) {
@@ -3863,14 +3867,15 @@ int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
       if (!(rem->streamingMask & (1u << bi))) continue;
       if (tipoNovo != 2) {
         snprintf(ch, sizeof ch, "bestcine_tmdb_br_movie_%s", BC_STR_SLUGS[bi]);
-        fil_desocultar_chave(ch);
+        BC_DESOCULTAR_SE_PERMITIDO(ch);
       }
       if (tipoNovo != 1) {
         snprintf(ch, sizeof ch, "bestcine_tmdb_br_series_%s", BC_STR_SLUGS[bi]);
-        fil_desocultar_chave(ch);
+        BC_DESOCULTAR_SE_PERMITIDO(ch);
       }
     }
   }
+#undef BC_DESOCULTAR_SE_PERMITIDO
 
   limAlvo = rem->tvRowLimit;
   if (limAlvo < FIL_LIMITE_MIN) limAlvo = FIL_LIMITE_MIN;

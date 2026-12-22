@@ -1,31 +1,54 @@
-// Portable C preferences have their own versioned section. Web keys keep
-// their original types; unknown web features survive the textual merge.
+// Portable C preferences have their own versioned section (`c_settings_v1`),
+// synced across all TVs on the same account/profile. Web keys keep their
+// original types; unknown web features survive the textual merge.
+// Only genuinely hardware/device-specific options stay in `c_devices_v1`.
 static int ajustePortavel(int op) {
-  if (somenteDesteAparelho(op)) return 0;
   if (OPCOES[op].tipo != OP_ESCOLHA && OPCOES[op].tipo != OP_NUMERO) return 0;
   if (ajLegendaPrincipal(op)) return 1;
+  if (ajLegendaSecundaria(op) || ajFalhaBackend(op)) return 0;
   if (!CHAVE[op] || CHAVE[op][0] == '-') return 0;
   switch (op) {
-    // Experimental DV7 conversion stays on this TV, outside account sync.
-    case AJ_DV7: return 0;
-    case AJ_AMPLIAR_UI: case AJ_RESOLUCAO: case AJ_TEX_MB: case AJ_QUALIDADE_IMG:
+    // Hardware, GPU, panel, RAM, decoder, local storage, peripherals & diagnostics:
+    // stay bound to this specific TV (c_devices_v1), never overwrite another TV.
+    case AJ_DV7:
+    case AJ_AMPLIAR_UI: case AJ_AMPLIACAO_ALGO: case AJ_AMPLIACAO_NITIDEZ:
+    case AJ_RESOLUCAO: case AJ_TEX_MB: case AJ_QUALIDADE_IMG:
     case AJ_GPU_EFEITOS: case AJ_ITENS_FILEIRA:
+    case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO:
+    case AJ_VIDRO_QUALIDADE: case AJ_RAIL_BLUR: case AJ_FUNDO: case AJ_SUAVIZAR_DEGRADES:
     case AJ_TAMANHO_UI: case AJ_TAMANHO_AJUSTES: case AJ_ESCALA_TEXTO:
-    case AJ_INTERFACE_MODO: case AJ_MIC_BUSCA: case AJ_TECLADO_ANDROID:
-    case AJ_HDR_INTERFACE: case AJ_HDR_UI: case AJ_ESMAECER: case AJ_BRILHO_PLAYER:
+    case AJ_INTERFACE_MODO: case AJ_ANIM:
+    case AJ_IDIOMA: case AJ_FONTE_UI:
+    case AJ_MIC_BUSCA: case AJ_TECLADO_ANDROID:
+    case AJ_HDR_INTERFACE: case AJ_HDR_UI: case AJ_TUNNELING:
+    case AJ_ESMAECER: case AJ_BRILHO_PLAYER:
     case AJ_PROPORCAO_PADRAO: case AJ_LOGO_TRAILER:
-    case AJ_DV: case AJ_ATMOS:
-    case AJ_DTS_AC3: case AJ_DV_MKV: case AJ_TRAILER_ZOOM_TPK:
-    case AJ_CACHE_SEEK: case AJ_BUFFER: case AJ_LEG_SYNC_AUDIO:
+    case AJ_DV: case AJ_ATMOS: case AJ_AUDIO_OFFSET:
+    case AJ_DTS_AC3: case AJ_DV_MKV: case AJ_TRAILER_FONTE: case AJ_TRAILER_ZOOM_TPK:
+    case AJ_CACHE_SEEK: case AJ_BUFFER: case AJ_LEG_SYNC_AUDIO: case AJ_LEG_SYNC_AUTO:
     case AJ_RETOMADA_MORNA: case AJ_MANTER_PRAZO: case AJ_MANTER_VIDEO:
     case AJ_PLAYER_EXTERNO: case AJ_PLAYER_ANIME:
     case AJ_P2P_LIGADO: case AJ_P2P_LIMITE: case AJ_P2P_DESTINO:
-    case AJ_JF_LIGADO: case AJ_POSTER_PROV:
+    case AJ_JF_LIGADO: case AJ_BC_DNS:
+    // Quantidade de fileiras e toggles dos catalogos BestCine ja sincronizam
+    // com timestamp proprio via /api/app/sync/catalogos (Site <-> PC/Mobile <-> TV).
+    case AJ_FIL_LIMITE: case AJ_FIL_ORDEM:
+    case AJ_BC_LANCAMENTOS: case AJ_BC_MOMENTO: case AJ_BC_SAZONAL:
+    case AJ_BC_TEMPO_ATIVO: case AJ_BC_TEMPO_RAPIDOS: case AJ_BC_TEMPO_MINI: case AJ_BC_TEMPO_EPICOS:
+    case AJ_BC_STR_ATIVO: case AJ_BC_STR_TIPO:
+    case AJ_BC_STR_NETFLIX: case AJ_BC_STR_PRIME: case AJ_BC_STR_DISNEY: case AJ_BC_STR_MAX:
+    case AJ_BC_STR_GLOBOPLAY: case AJ_BC_STR_APPLETV: case AJ_BC_STR_PARAMOUNT: case AJ_BC_STR_CRUNCHYROLL:
     case AJ_LIVETV_RES: case AJ_LIVETV_FORMATO: case AJ_LIVETV_ESPERA:
-    case AJ_LIVETV_MODO: case AJ_LIVETV_PROXY: case AJ_LIVETV_SUGERIR:
+    case AJ_LIVETV_DIAG: case AJ_LIVETV_MODO: case AJ_LIVETV_PROXY: case AJ_LIVETV_SUGERIR:
     case AJ_EPG_MEMORIA:
-    case AJ_ENVIO_AUTO: case AJ_MEDIDOR: case AJ_ESTAT_TAMANHO: case AJ_ESTAT_LADO:
-    case AJ_VIDRO_QUALIDADE: case AJ_ICONE_APP: case AJ_LOGO_APP: case AJ_ABERTURA:
+    case AJ_ENVIO_AUTO: case AJ_LOG_REDE: case AJ_MEDIDOR:
+    case AJ_ESTAT_TAMANHO: case AJ_ESTAT_LADO: case AJ_AVANCADAS: case AJ_ENQUETES:
+    case AJ_ICONE_APP: case AJ_LOGO_APP: case AJ_ABERTURA:
+    case AJ_PROVEDORES_ESCOPO: case AJ_ADDONS_PRINCIPAL:
+    case AJ_FONTE_MANUAL: case AJ_FONTE_AUTO: case AJ_FONTE_REPOR:
+    case AJ_FONTE_TOCAR_CONFERINDO: case AJ_FONTE_AQUECER: case AJ_FONTE_CONFERIR_VARIAS:
+    case AJ_FONTE_PREPARAR: case AJ_FONTE_PRECARREGAR: case AJ_FONTE_PRAZO:
+    case AJ_FONTE_TEXTO: case AJ_FONTE_PRIORIDADE: case AJ_FONTE_HDR:
       return 0;
     default: return 1;
   }
@@ -33,12 +56,18 @@ static int ajustePortavel(int op) {
 
 #include "ajustes_device.inc"
 
+#define AJ_SYNC_STORES 9
 static void ajustesArquivoSync(int k, char *nome, size_t tam) {
   if (k == 0) snprintf(nome, tam, "fonteregra.txt");
   else if (k == 1) snprintf(nome, tam, "fileirasui-p%d.txt", perfis_ativo());
   else if (k == 2) ajustes_provedores_arquivo(nome, (unsigned)tam, "fontefalha");
-  else if (perfis_ativo() <= 0) snprintf(nome, tam, "musicas.txt");
-  else snprintf(nome, tam, "musicas-p%d.txt", perfis_ativo());
+  else if (k == 3) {
+    if (perfis_ativo() <= 0) snprintf(nome, tam, "musicas.txt");
+    else snprintf(nome, tam, "musicas-p%d.txt", perfis_ativo());
+  }
+  else if (k == 4) snprintf(nome, tam, "posteres.txt");
+  else if (k == 5) snprintf(nome, tam, "selos-p%d.txt", perfis_ativo());
+  else snprintf(nome, tam, "selos-p%d-%d.json", perfis_ativo(), k - 6);
 }
 
 // Detect local edits without hex encoding, JSON serialization or merging.
@@ -56,10 +85,10 @@ unsigned long long ajustes_sync_hash(void) {
   ajustesHashBytes(&h, notaFontes, sizeof notaFontes);
   int extra[] = {memoriaEscolhida, bibliotecaFonteEscolhida, idiomaFonteGravada};
   ajustesHashBytes(&h, extra, sizeof extra);
-  for (int k = 0; k < 4 + AJ_DEVICE_FILES; k++) {
+  for (int k = 0; k < AJ_SYNC_STORES + AJ_DEVICE_FILES; k++) {
     char name[128] = "";
-    if (k < 4) ajustesArquivoSync(k, name, sizeof name);
-    else ajusteDeviceFile(k - 4, name, sizeof name);
+    if (k < AJ_SYNC_STORES) ajustesArquivoSync(k, name, sizeof name);
+    else ajusteDeviceFile(k - AJ_SYNC_STORES, name, sizeof name);
     char *s = *name ? dados_ler(name) : NULL;
     int present = s != NULL;
     ajustesHashBytes(&h, &present, sizeof present);
@@ -79,7 +108,7 @@ static char *ajustesExtras(void) {
   jsw_obj_fim(&w);
   // These stores contain preferences only, never credentials. Filter legacy
   // row IDs derived from addon URLs: those can contain embedded tokens.
-  for (int k = 0; k < 4; k++) {
+  for (int k = 0; k < AJ_SYNC_STORES; k++) {
     char nome[128] = "", key[24];
     ajustesArquivoSync(k, nome, sizeof nome);
     char *t = nome[0] ? dados_ler(nome) : NULL;
@@ -139,7 +168,8 @@ static int ajustesExtrasAplicar(const char *json, const char *web) {
     if (ajLegendaPrincipal(i)) { if (novo != ajLegendaValor(i)) mudou += ajLegendaDefinir(i, novo); }
     else if (valor[i] != novo) { valor[i] = novo; mudou++; }
   }
-  for (int k = 0; k < 4; k++) {
+  int recarregarPosteres = 0, recarregarSelos = 0;
+  for (int k = 0; k < AJ_SYNC_STORES; k++) {
     char key[24], nome[128] = "";
     snprintf(key, sizeof key, "store%d", k);
     if (!acharValor(a, b, key, &v, &f) || *v != '"') continue;
@@ -153,17 +183,32 @@ static int ajustesExtrasAplicar(const char *json, const char *web) {
         if (!t) continue;
       }
       char *old = nome[0] ? dados_ler(nome) : NULL;
+      if (k >= 4 && !t[0]) {
+        if (old) {
+          dados_apagar(nome);
+          if (k == 4) recarregarPosteres = 1;
+          else recarregarSelos = 1;
+          mudou++;
+        }
+        free(old);
+        free(t);
+        continue;
+      }
       int changed = !old || strcmp(old, t);
       free(old);
       if (nome[0] && changed && dados_gravar(nome, t)) {
         if (k == 0) fonteregra_carregar();
         else if (k == 1) fil_recarregar();
         else if (k == 2) fontefalha_config_ler();
+        else if (k == 4) recarregarPosteres = 1;
+        else if (k >= 5) recarregarSelos = 1;
         mudou++;
       }
     }
     free(t);
   }
+  if (recarregarPosteres) pstCarregar();
+  if (recarregarSelos) selospacote_recarregar();
   aplicarIdioma(AJ_LEG_LINGUA); aplicarIdioma(AJ_LEG_LINGUA2);
   aplicarIdioma(AJ_AUD_LINGUA); aplicarIdioma(AJ_AUD_LINGUA2);
   if (valor[AJ_IDIOMA] == 0) idiomaEscolhido();

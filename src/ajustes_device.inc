@@ -135,9 +135,9 @@ static void ajusteDeviceFile(int k, char *name, size_t cap) {
     "plex-p%d.txt", "discord-p%d.txt", "selos-p%d.txt",
     "selos-p%d-0.json", "selos-p%d-1.json", "selos-p%d-2.json"
   };
-  // Shared rules/filters are restored only from c_settings_v1, including when
-  // an older client left whole-file copies in these device slots.
-  if (k == 22 || k == 24 || k == 25) { name[0] = 0; return; }
+  // Shared rules/filters, custom posters and badge packs are restored only from
+  // c_settings_v1, including when an older client left copies in device slots.
+  if (k == 4 || (k >= 17 && k <= 20) || k == 22 || k == 24 || k == 25) { name[0] = 0; return; }
   if (k < 8) snprintf(name, cap, "%s", fixed[k]);
   else if (k < 21) snprintf(name, cap, profile[k - 8], perfis_ativo());
   else if (k == 21) ajustes_provedores_arquivo(name, (unsigned)cap, "debrid");
