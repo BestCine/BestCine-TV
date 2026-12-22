@@ -880,6 +880,7 @@ int  ajustes_provedores_arquivo(char *dst, unsigned tam, const char *base);
 void ajustes_perfil_padrao(void);
 
 int ajustes_bc_dns(void);
+int ajustes_bc_default_home(void);
 int ajustes_bc_lancamentos(void);
 int ajustes_bc_selos_nativos(void);
 int ajustes_bc_momento(void);
@@ -892,6 +893,7 @@ unsigned ajustes_bc_str_mascara(void);
 
 // Sincronizacao bidirecional dos Catalogos Inteligentes (Brasil) + limite de fileiras
 typedef struct {
+  int defaultHomeCatalogs;
   int lancamentos;
   int momento;
   int sazonal;

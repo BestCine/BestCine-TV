@@ -3715,6 +3715,33 @@ unsigned ajustes_bc_str_mascara(void) {
   return m;
 }
 
+static void bcCatDefArq(int perfil, char *dst, size_t tam) {
+  if (perfil < 1 || perfil > 6) perfil = 1;
+  snprintf(dst, tam, "bc-cat-def-p%d.txt", perfil);
+}
+
+static int bcCatDefLer(int perfil) {
+  char arq[32], *txt;
+  int ligado = 1;
+  bcCatDefArq(perfil, arq, sizeof arq);
+  txt = dados_ler(arq);
+  if (txt) {
+    if (txt[0] == '0') ligado = 0;
+    free(txt);
+  }
+  return ligado;
+}
+
+static void bcCatDefGravar(int perfil, int ligado) {
+  char arq[32];
+  bcCatDefArq(perfil, arq, sizeof arq);
+  dados_gravar(arq, ligado ? "1\n" : "0\n");
+}
+
+int ajustes_bc_default_home(void) {
+  return bcCatDefLer(perfis_ativo());
+}
+
 static void bcCatTsArq(int perfil, char *dst, size_t tam) {
   if (perfil < 1 || perfil > 6) perfil = 1;
   snprintf(dst, tam, "bc-cat-ts-p%d.txt", perfil);
@@ -3762,6 +3789,7 @@ void ajustes_bc_cat_ler_cfg(AjustesBcCatCfg *out) {
   lim = fil_limite_gravado();
   if (lim < FIL_LIMITE_MIN) lim = FIL_LIMITE_MIN;
   if (lim > FIL_LIMITE_MAX_TV) lim = FIL_LIMITE_MAX_TV;
+  out->defaultHomeCatalogs = bcCatDefLer(pid);
   out->lancamentos = lig(AJ_BC_LANCAMENTOS);
   out->momento = lig(AJ_BC_MOMENTO);
   out->sazonal = lig(AJ_BC_SAZONAL);
@@ -3779,7 +3807,8 @@ void ajustes_bc_cat_ler_cfg(AjustesBcCatCfg *out) {
 
 int ajustes_bc_cat_eh_padrao(const AjustesBcCatCfg *c) {
   if (!c) return 1;
-  return c->lancamentos == 1 &&
+  return c->defaultHomeCatalogs == 1 &&
+         c->lancamentos == 1 &&
          c->momento == 1 &&
          c->sazonal == 1 &&
          c->tempoAtivo == 0 &&
@@ -3801,6 +3830,8 @@ void ajustes_bc_cat_esquecer(void) {
   for (int i = 1; i <= 6; i++) {
     bcCatTsArq(i, arq, sizeof arq);
     dados_apagar(arq);
+    bcCatDefArq(i, arq, sizeof arq);
+    dados_apagar(arq);
   }
 }
 
@@ -3812,6 +3843,10 @@ void ajustes_bc_cat_reaplicar_visibilidade(void) {
 #define BC_DESOCULTAR_SE_PERMITIDO(ch) do { \
     if (!catordem_oculta((ch), (ch))) fil_desocultar_chave((ch)); \
   } while (0)
+  if (ajustes_bc_default_home()) {
+    BC_DESOCULTAR_SE_PERMITIDO("bestcine_builtin_cinemeta_movie_top");
+    BC_DESOCULTAR_SE_PERMITIDO("bestcine_builtin_cinemeta_series_top");
+  }
   if (lig(AJ_BC_LANCAMENTOS)) {
     BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_lancamentos_filmes");
     BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_series_lancamentos_series");
@@ -3881,6 +3916,14 @@ int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
     mudouAj = 1;
   }
 
+  {
+    int defAlvo = rem->defaultHomeCatalogs ? 1 : 0;
+    if (bcCatDefLer(pid) != defAlvo) {
+      bcCatDefGravar(pid, defAlvo);
+      mudou = 1;
+    }
+  }
+
   ajustes_bc_cat_reaplicar_visibilidade();
 
   limAlvo = rem->tvRowLimit;
@@ -3894,7 +3937,10 @@ int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
     mudou = 1;
   }
 
-  if (mudouAj) gravar();
+  if (mudouAj) {
+    gravar();
+    perfilGravarVetor(pid, valor);
+  }
   if (rem->updatedAt > 0) bcCatTsGravar(pid, rem->updatedAt);
   return mudou;
 }

@@ -119,6 +119,7 @@ static int bcCatParseResposta(const char *resp, AjustesBcCatCfg *out, int *hasSa
   if (ignoredStaleOut) *ignoredStaleOut = bcCatLerBool(resp, NULL, "ignored_stale", 0);
 
   memset(out, 0, sizeof *out);
+  out->defaultHomeCatalogs = 1;
   out->lancamentos = 1;
   out->momento = 1;
   out->sazonal = 1;
@@ -137,6 +138,7 @@ static int bcCatParseResposta(const char *resp, AjustesBcCatCfg *out, int *hasSa
     return 1;
   }
 
+  out->defaultHomeCatalogs = bcCatLerBool(rawCfg, NULL, "defaultHomeCatalogs", 1);
   out->lancamentos = bcCatLerBool(rawCfg, NULL, "lancamentos", 1);
   out->momento = bcCatLerBool(rawCfg, NULL, "momento", 1);
   out->sazonal = bcCatLerBool(rawCfg, NULL, "sazonal", 1);

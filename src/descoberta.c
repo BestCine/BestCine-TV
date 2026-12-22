@@ -4541,10 +4541,16 @@ static int ordenarCandidatos(Decl *decls, int nDecl, int *ordem, int nFixas,
       if (!vistos[j] && !strcmp(decls[j].chave, prefOrdem[k])) {
         ordem[nOrdem++] = j; vistos[j] = 1; break;
       }
+  // Filmes Populares e Series Populares (Cinemeta padrao do BestCine) vem
+  // primeiro na ordem padrao — identico ao site /sync e ao BestCine PC/Mobile.
+  for (j = 0; j < nDecl; j++)
+    if (!vistos[j] && !strncmp(decls[j].chave, "bestcine_builtin_cinemeta_", 26)) {
+      ordem[nOrdem++] = j; vistos[j] = 1;
+    }
   // Catalogos nativos BestCine (Lancamentos, Momento, Sazonal, Duracao e
-  // Streaming Brasil): entram na frente antes dos addons externos para
-  // responderem imediatamente via TMDB (~300 ms) sem serem empurrados para o
-  // fim da fila nem cortados pelo teto por catalogos de addons externos.
+  // Streaming Brasil): entram logo apos os Populares, antes dos addons externos,
+  // para responderem imediatamente via TMDB (~300 ms) sem serem empurrados para
+  // o fim da fila nem cortados pelo teto por catalogos de addons externos.
   for (j = 0; j < nDecl; j++)
     if (!vistos[j] && decls[j].base[0] && !strcmp(decls[j].base, BC_TMDB_CAT_BASE)) {
       ordem[nOrdem++] = j; vistos[j] = 1;
@@ -4598,13 +4604,21 @@ static int ordenarCandidatos(Decl *decls, int nDecl, int *ordem, int nFixas,
     // externos vindos da ordem remota da Conta Nuvio (preservando a ordem
     // relativa entre eles) apenas quando a ordem remota nao posiciona
     // explicitamente os catalogos BestCine (ex.: /sync ou BestCine PC/Mobile).
-    if (!fil_tem_ordem() && !catordem_contem_prefixo("bestcine_tmdb_br_") && nOrdem > 1) {
+    if (!fil_tem_ordem() &&
+        !catordem_contem_prefixo("bestcine_tmdb_br_") &&
+        !catordem_contem_prefixo("bestcine_builtin_cinemeta_") &&
+        nOrdem > 1) {
       int reord[DECL_MAX], w = 0;
       for (j = 0; j < nOrdem; j++)
-        if (decls[ordem[j]].base[0] && !strcmp(decls[ordem[j]].base, BC_TMDB_CAT_BASE))
+        if (!strncmp(decls[ordem[j]].chave, "bestcine_builtin_cinemeta_", 26))
           reord[w++] = ordem[j];
       for (j = 0; j < nOrdem; j++)
-        if (!decls[ordem[j]].base[0] || strcmp(decls[ordem[j]].base, BC_TMDB_CAT_BASE))
+        if (strncmp(decls[ordem[j]].chave, "bestcine_builtin_cinemeta_", 26) &&
+            decls[ordem[j]].base[0] && !strcmp(decls[ordem[j]].base, BC_TMDB_CAT_BASE))
+          reord[w++] = ordem[j];
+      for (j = 0; j < nOrdem; j++)
+        if (strncmp(decls[ordem[j]].chave, "bestcine_builtin_cinemeta_", 26) &&
+            (!decls[ordem[j]].base[0] || strcmp(decls[ordem[j]].base, BC_TMDB_CAT_BASE)))
           reord[w++] = ordem[j];
       memcpy(ordem, reord, sizeof(int) * (size_t)nOrdem);
     }
@@ -5377,7 +5391,7 @@ static void *montar(void *u) {
     passadaVolta = fil_passada_ler();
     int truncadoExt = 0;
     { int nAd = addons_n();
-      int bcReserva = 2 + bcQuantosCatalogosAtivos();
+      int bcReserva = (ajustes_bc_default_home() ? 2 : 0) + bcQuantosCatalogosAtivos();
       if (bcReserva > 32) bcReserva = 32;
       int declTetoExt = DECL_MAX - bcReserva;
       if (declTetoExt < 0) declTetoExt = 0;
@@ -5450,8 +5464,8 @@ static void *montar(void *u) {
         printf("[desc] %d catalogo(s) so respondem com busca e nao viram fileira\n", cortados);
       nDecl = w2; }
     // Injeta Filmes Populares e Series Populares (Cinemeta padrao, igual ao BestCine PC/Mobile)
-    // no topo da Home caso ainda nao existam nas declaracoes.
-    {
+    // no topo da Home caso ainda nao existam nas declaracoes e estejam habilitados no perfil.
+    if (ajustes_bc_default_home()) {
       int temPopFilmes = 0, temPopSeries = 0, ci2;
       for (ci2 = 0; ci2 < nDecl; ci2++) {
         if (baseEhCinemeta(decls[ci2].base) && !strcmp(decls[ci2].id, "top")) {
@@ -5685,7 +5699,7 @@ static void *montar(void *u) {
         }
         // Protege os catalogos nativos embutidos (Filmes Populares / Series Populares)
         // para que fil_podar_catalogos_de nunca apague a ordem salva pelo usuario no boot.
-        if (na < ADDONS_MAX + 4) {
+        if (ajustes_bc_default_home() && na < ADDONS_MAX + 4) {
           ids[na] = "bestcine_builtin_cinemeta";
           bases[na] = "https://v3-cinemeta.strem.io";
           ativos[na] = 1;
