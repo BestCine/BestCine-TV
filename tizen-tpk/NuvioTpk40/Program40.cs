@@ -221,6 +221,7 @@ namespace NuvioTpk
                 // tela preta sem log (Tizen 5.0, 28/09). Espera sem limite:
                 // no arranque limpa para preto, depois espera o quadro do app.
                 NvLib.Config(-1, 0);
+                try { P2pMotor40.Registrar(); } catch (Exception e) { Etapa("note p2p40-init " + e.GetType().Name + ": " + e.Message); }
                 Etapa("begin nv_tpk_iniciar");
                 if (NvLib.Iniciar(Path.Combine(dir.Resource, "art"), dados, W, H) != 0)
                 {
@@ -753,6 +754,7 @@ namespace NuvioTpk
             // obrigatorio, pois o DllImport-por-soname nao resolveria.
             NvVid.Ligar(resolve);
             Apps.Ligar(resolve);
+            P2pMotor40.Ligar(resolve);
             return NvLib.Pronto;
         }
 
@@ -954,6 +956,7 @@ namespace NuvioTpk
         protected override void OnTerminate()
         {
             Etapa("note terminate");
+            try { P2pMotor40.Encerrar(); } catch { }
             video?.Parar();
             base.OnTerminate();
         }

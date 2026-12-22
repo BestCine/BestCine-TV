@@ -25,7 +25,162 @@ static const char *erroCarga = "";
 const char *p2pmotor_motor_erro(void) { return erroCarga; }
 
 #ifndef NV_P2P_MOTOR
+#ifdef NV_TPK40
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+// Ponte P2P exclusiva do NuvioTpk40 (Samsung Tizen 4.0 / 5.0 / 5.5).
+// O host C# (tizen-tpk/NuvioTpk40/P2pMotor40.cs, MonoTorrent 100% gerenciado)
+// registra estes callbacks no arranque via nv_tpk40_p2p_registrar; o Tizen 6+
+// (que compila com -DNV_P2P_MOTOR e sem -DNV_TPK40) nao passa por este bloco.
+typedef void (*Tpk40VersaoFn)(char *out, uint32_t n);
+typedef int  (*Tpk40CriarFn)(const char *dados, const char *cache, uint64_t ram,
+                             uint64_t disco, uint64_t upload_bps, uint64_t janela, void **motor);
+typedef void (*Tpk40DestruirFn)(void *motor);
+typedef int  (*Tpk40AddMagnetFn)(void *motor, const char *magnet, uint64_t *rid);
+typedef int  (*Tpk40PollFn)(void *motor, int *tipo, uint64_t *rid,
+                            char *tid, uint32_t ntid, char *sid, uint32_t nsid,
+                            char *url, uint32_t nurl, char *msg, uint32_t nmsg);
+typedef int  (*Tpk40QtdArqFn)(void *motor, const char *tid, uint32_t *n);
+typedef int  (*Tpk40ArqFn)(void *motor, const char *tid, uint32_t i,
+                           char *path, uint32_t np, uint64_t *tam);
+typedef int  (*Tpk40PrepararFn)(void *motor, const char *tid, uint32_t idx, uint64_t *rid);
+typedef void (*Tpk40PararStreamFn)(void *motor, const char *sid);
+typedef void (*Tpk40RemoverFn)(void *motor, const char *tid);
+typedef int  (*Tpk40StatsFn)(void *motor, uint64_t *ram_usada, uint64_t *disco_motor,
+                             uint64_t *baixando_bps, uint64_t *baixado, uint32_t *pares,
+                             uint64_t *janela_apagado, uint64_t *janela_rebaixadas,
+                             int *janela_sem_suporte);
+
+static struct {
+  int registrado;
+  Tpk40VersaoFn versao;
+  Tpk40CriarFn criar;
+  Tpk40DestruirFn destruir;
+  Tpk40AddMagnetFn add_magnet;
+  Tpk40PollFn poll;
+  Tpk40QtdArqFn qtd_arquivos;
+  Tpk40ArqFn arquivo;
+  Tpk40PrepararFn preparar;
+  Tpk40PararStreamFn parar_stream;
+  Tpk40RemoverFn remover;
+  Tpk40StatsFn stats;
+} T40;
+
+static char t40VersaoBuf[64];
+
+__attribute__((visibility("default")))
+void nv_tpk40_p2p_registrar(
+    Tpk40VersaoFn versao,
+    Tpk40CriarFn criar,
+    Tpk40DestruirFn destruir,
+    Tpk40AddMagnetFn add_magnet,
+    Tpk40PollFn poll,
+    Tpk40QtdArqFn qtd_arquivos,
+    Tpk40ArqFn arquivo,
+    Tpk40PrepararFn preparar,
+    Tpk40PararStreamFn parar_stream,
+    Tpk40RemoverFn remover,
+    Tpk40StatsFn stats) {
+  T40.versao = versao;
+  T40.criar = criar;
+  T40.destruir = destruir;
+  T40.add_magnet = add_magnet;
+  T40.poll = poll;
+  T40.qtd_arquivos = qtd_arquivos;
+  T40.arquivo = arquivo;
+  T40.preparar = preparar;
+  T40.parar_stream = parar_stream;
+  T40.remover = remover;
+  T40.stats = stats;
+  T40.registrado = (criar && destruir && add_magnet && poll && qtd_arquivos && arquivo && preparar) ? 1 : 0;
+  if (T40.registrado) {
+    t40VersaoBuf[0] = 0;
+    if (T40.versao) T40.versao(t40VersaoBuf, (uint32_t)sizeof t40VersaoBuf);
+    if (!t40VersaoBuf[0]) snprintf(t40VersaoBuf, sizeof t40VersaoBuf, "MonoTorrent (Tizen 4/5)");
+    printf("[p2p-motor] host Tizen 4/5 registrado: %s\n", t40VersaoBuf);
+    fflush(stdout);
+  }
+}
+
+static const char *t40Versao(void) {
+  if (!t40VersaoBuf[0] && T40.versao) T40.versao(t40VersaoBuf, (uint32_t)sizeof t40VersaoBuf);
+  return t40VersaoBuf[0] ? t40VersaoBuf : "MonoTorrent (Tizen 4/5)";
+}
+static int t40Criar(const P2pmConfig *c, void **m) {
+  if (!T40.criar || !c || !m) return -1;
+  return T40.criar(c->dados ? c->dados : "", c->cache ? c->cache : "",
+                   c->ram, c->disco, c->upload_bps, c->janela, m);
+}
+static void t40Destruir(void *m) {
+  if (T40.destruir && m) T40.destruir(m);
+}
+static int t40AddMagnet(void *m, const char *magnet, uint64_t *rid) {
+  if (!T40.add_magnet || !m || !magnet || !rid) return -1;
+  return T40.add_magnet(m, magnet, rid);
+}
+static int t40Poll(void *m, P2pmEvento *ev) {
+  int tipo = 0;
+  uint64_t rid = 0;
+  if (!T40.poll || !m || !ev) return 0;
+  memset(ev, 0, sizeof *ev);
+  if (!T40.poll(m, &tipo, &rid,
+                ev->tid, (uint32_t)sizeof ev->tid,
+                ev->sid, (uint32_t)sizeof ev->sid,
+                ev->url, (uint32_t)sizeof ev->url,
+                ev->msg, (uint32_t)sizeof ev->msg)) return 0;
+  ev->tipo = tipo;
+  ev->rid = rid;
+  return 1;
+}
+static int t40QtdArquivos(void *m, const char *tid, size_t *n) {
+  uint32_t q = 0;
+  if (!T40.qtd_arquivos || !m || !tid || !n) return -1;
+  if (T40.qtd_arquivos(m, tid, &q) != 0) return -1;
+  *n = (size_t)q;
+  return 0;
+}
+static int t40Arquivo(void *m, const char *tid, size_t i, char *path, unsigned np, uint64_t *tam) {
+  if (!T40.arquivo || !m || !tid || !path || !tam) return -1;
+  return T40.arquivo(m, tid, (uint32_t)i, path, (uint32_t)np, tam);
+}
+static int t40Preparar(void *m, const char *tid, uint32_t idx, uint64_t *rid) {
+  if (!T40.preparar || !m || !tid || !rid) return -1;
+  return T40.preparar(m, tid, idx, rid);
+}
+static void t40PararStream(void *m, const char *sid) {
+  if (T40.parar_stream && m && sid) T40.parar_stream(m, sid);
+}
+static void t40Remover(void *m, const char *tid) {
+  if (T40.remover && m && tid) T40.remover(m, tid);
+}
+static int t40Stats(void *m, P2pmStats *s) {
+  uint32_t pares = 0;
+  if (!T40.stats || !m || !s) return -1;
+  memset(s, 0, sizeof *s);
+  if (T40.stats(m, &s->ram_usada, &s->disco_motor, &s->baixando_bps, &s->baixado,
+                &pares, &s->janela_apagado, &s->janela_rebaixadas, &s->janela_sem_suporte) != 0)
+    return -1;
+  s->pares = (unsigned)pares;
+  return 0;
+}
+
+static const P2pmOps REAIS_TPK40 = {
+  t40Versao, t40Criar, t40Destruir, t40AddMagnet, t40Poll,
+  t40QtdArquivos, t40Arquivo, t40Preparar, t40PararStream, t40Remover, t40Stats
+};
+
+const P2pmOps *p2pmotor_ops_reais(void) {
+  if (!T40.registrado) {
+    erroCarga = "Tizen 4/5 P2P host did not register callbacks";
+    return NULL;
+  }
+  return &REAIS_TPK40;
+}
+#else
 const P2pmOps *p2pmotor_ops_reais(void) { return NULL; }
+#endif
 #else
 
 #include "nuvio_engine/nuvio_engine.h"
