@@ -3849,7 +3849,7 @@ int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
   if (pid < 1 || pid > 6) pid = 1;
   if (perfil > 0 && perfil != pid) return 0;
   localTs = bcCatTsLer(pid);
-  if (localTs > 0 && rem->updatedAt > 0 && rem->updatedAt <= localTs) return 0;
+  if (localTs > 0 && rem->updatedAt > 0 && rem->updatedAt < localTs) return 0;
 
   {
     int nv;

@@ -349,7 +349,7 @@ static void bcCatDrenar(void) {
   {
     AjustesBcCatCfg loc;
     ajustes_bc_cat_ler_cfg(&loc);
-    if (hasSaved && (rem.updatedAt > loc.updatedAt || loc.updatedAt <= 0)) {
+    if (hasSaved && (rem.updatedAt >= loc.updatedAt || loc.updatedAt <= 0)) {
       if (ajustes_bc_cat_aplicar_remoto(&rem, remPerfil)) {
         ajustesSincronizarHashLocal();
         printf("[sync] Catalogos Inteligentes + limite TV (%d) aplicados da nuvem (p%d)\n",

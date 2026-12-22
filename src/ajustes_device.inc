@@ -7,7 +7,16 @@
 // filename; neither JSON property names nor a remote path reach filesystem APIs.
 static int ajusteAparelho(int op) {
   switch (op) {
-    case AJ_DV7: return 0;
+    case AJ_DV7:
+    // Catalogos BestCine sincronizam exclusivamente via /api/app/sync/catalogos
+    // (Site <-> PC/Mobile <-> TV). Nunca podem ser salvos nem restaurados por
+    // c_devices_v1, senao um snapshot antigo do aparelho desfaz mudancas do site.
+    case AJ_BC_LANCAMENTOS: case AJ_BC_MOMENTO: case AJ_BC_SAZONAL:
+    case AJ_BC_TEMPO_ATIVO: case AJ_BC_TEMPO_RAPIDOS: case AJ_BC_TEMPO_MINI: case AJ_BC_TEMPO_EPICOS:
+    case AJ_BC_STR_ATIVO: case AJ_BC_STR_TIPO:
+    case AJ_BC_STR_NETFLIX: case AJ_BC_STR_PRIME: case AJ_BC_STR_DISNEY: case AJ_BC_STR_MAX:
+    case AJ_BC_STR_GLOBOPLAY: case AJ_BC_STR_APPLETV: case AJ_BC_STR_PARAMOUNT: case AJ_BC_STR_CRUNCHYROLL:
+      return 0;
     case AJ_VIDRO: case AJ_VIDRO_CONTORNO: case AJ_FUNDO:
     case AJ_VIDRO_OPAC: case AJ_VIDRO_FOSCO: case AJ_RAIL_BLUR:
     case AJ_PROVEDORES_ESCOPO: case AJ_AUDIO_OFFSET:
@@ -302,6 +311,9 @@ static int ajustesDeviceAplicar(const char *json) {
       }
       char *text = ajusteUnhex(v, f); if (!text) continue;
       if (i == 8) {
+        // Quando /api/app/sync/catalogos ja controla o perfil, nao deixar um
+        // file8 antigo de c_devices_v1 reverter o tvRowLimit vindo da nuvem.
+        if (bcCatTsLer(perfis_ativo()) > 0) { free(text); continue; }
         char *shared = dados_ler(name), *merged = ajusteFileirasMesclar(shared, text);
         free(shared); free(text); text = merged;
         if (!text) continue;
