@@ -5375,8 +5375,13 @@ static void *montar(void *u) {
     // reler custaria um pedido de rede por addon.
     versaoManifestos = addons_versao();
     passadaVolta = fil_passada_ler();
+    int truncadoExt = 0;
     { int nAd = addons_n();
-      int cota = nAd > 0 ? DECL_MAX / nAd : DECL_MAX;
+      int bcReserva = 2 + bcQuantosCatalogosAtivos();
+      if (bcReserva > 32) bcReserva = 32;
+      int declTetoExt = DECL_MAX - bcReserva;
+      if (declTetoExt < 0) declTetoExt = 0;
+      int cota = nAd > 0 ? declTetoExt / nAd : declTetoExt;
       int folga = 0;
       if (cota < 1) cota = 1;
       for (i = 0; i < nAd; i++) {
@@ -5384,10 +5389,11 @@ static void *montar(void *u) {
         int lidos, real = 0, promovidos = 0;
         LISTAS_SE_PRONTAS();
         if (CONDENADA("lendo os manifestos")) goto condenada;
-        if (teto > DECL_MAX - nDecl) teto = DECL_MAX - nDecl;
+        if (teto > declTetoExt - nDecl) teto = declTetoExt - nDecl;
         lidos = lerManifesto(i, addons_base(i), decls + nDecl, teto,
                              addons_ativo(i), &real, &promovidos, versaoManifestos);
         nDecl += lidos;
+        if (real > lidos || nDecl >= declTetoExt) truncadoExt = 1;
         folga = lidos < cota + folga ? cota + folga - lidos : 0;
         // ISSUE #42(a): a linha de sempre ("N catalogo(s) declarado(s)") nao
         // dizia se N era o TOTAL do addon ou so o que a cota deixou passar —
@@ -5705,7 +5711,7 @@ static void *montar(void *u) {
         // #204: quais catalogos os manifestos declaram AGORA, ANTES do registro
         // abaixo. Com o vetor de candidatos cheio (DECL_MAX) a lista pode estar
         // truncada, e dai "nao declarado" nao quer dizer nada: nao marca.
-        if (nDecl > 0 && nDecl < DECL_MAX) {
+        if (nDecl > 0 && !truncadoExt && nDecl < DECL_MAX) {
           int totalDk = nDecl + nCanaisFora;
           const char **dk = malloc(sizeof *dk * (size_t)totalDk);
           if (dk) {

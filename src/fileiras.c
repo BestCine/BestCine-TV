@@ -1320,6 +1320,14 @@ static void registrar(const FilPassada *passada, const char *chave,
               (passo >= 1 || (linhas[k].tipo == FIL_TIPO_AUTO &&
                               linhas[k].tam == FIL_TAM_PADRAO)))
             v = k;
+      // Ultimo recurso: se a tabela lotou com entradas antigas de colecao removida
+      // (OC_COLECAO) sem escolha explicita da pessoa, libera a ultima para nao
+      // impedir o registro de fileiras ativas novas (ex.: Streaming/Tempo BestCine).
+      for (k = nLinhas - 1; k >= 0 && v < 0; k--)
+        if (linhas[k].oculta == OC_COLECAO && !linhas[k].naHome &&
+            !escolhaExplicita(&linhas[k]) &&
+            fil_origem_de(linhas[k].chave) == FIL_ORIGEM_CATALOGO)
+          v = k;
       if (v < 0) {
         pthread_mutex_unlock(&trava);
         printf("[fileiras] tabela cheia (%d) e nada dispensavel: \"%s\" ficou "
@@ -1891,6 +1899,13 @@ void fil_espelhar_ordem(const char *const *chaves,
             (!linhas[v].vista && !linhas[v].oculta &&
              linhas[v].tipo == FIL_TIPO_AUTO && linhas[v].tam == FIL_TAM_PADRAO)))
           break;
+      if (v >= nLinhas) {
+        for (v = nLinhas - 1; v >= 0; v--)
+          if (!usado[v] && linhas[v].oculta == OC_COLECAO && !escolhaExplicita(&linhas[v]) &&
+              fil_origem_de(linhas[v].chave) == FIL_ORIGEM_CATALOGO)
+            break;
+        if (v < 0) v = nLinhas;
+      }
       if (v >= nLinhas) continue;
       memmove(linhas + v, linhas + v + 1,
               sizeof(Linha) * (size_t)(nLinhas - v - 1));

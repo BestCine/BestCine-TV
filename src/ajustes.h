@@ -910,6 +910,7 @@ typedef struct {
 void ajustes_bc_cat_ler_cfg(AjustesBcCatCfg *out);
 int  ajustes_bc_cat_eh_padrao(const AjustesBcCatCfg *c);
 int  ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil);
+void ajustes_bc_cat_reaplicar_visibilidade(void);
 void ajustes_bc_cat_registrar_ts(int perfil, long long ts);
 void ajustes_bc_cat_esquecer(void);
 

@@ -1631,6 +1631,7 @@ static void *rodar(void *u) {
   // e instala exclusivamente o manifesto pessoal do usuario (sem depender de Supabase).
   if (sessao_bc_ativa()) {
     char manifestUrl[512];
+    int puxouBcCat = 0;
     int statusRes = sessao_bc_atualizar_status();
     if (statusRes < 0 || !sessao_bc_ativa()) {
       resumoFixo("Sessão BestCine encerrada");
@@ -1714,6 +1715,10 @@ static void *rodar(void *u) {
       memcpy(addonsTogglesRem, addonsRem, (size_t)nAddonsRem * sizeof *addonsTogglesRem);
       temAddonsRem = 1;
       addonsCiclo = 0;
+      if (perfilDoCicloAtual() && !perfis_precisa_escolher()) {
+        puxarBcCatalogos(perfilDoCiclo, sessaoDoCiclo);
+        puxouBcCat = 1;
+      }
       PRONTO_PUBLICAR(addonsCedo, 1);
       {
         char msg[200];
@@ -1759,7 +1764,10 @@ static void *rodar(void *u) {
                  "{\"p_profile_id\":%d,\"p_platform\":\"home_catalog_shared\"}", perfilDoCiclo);
         temCatHome = puxarCatHome(colCorpo);
       }
-      puxarBcCatalogos(perfilDoCiclo, sessaoDoCiclo);
+      if (!puxouBcCat) {
+        puxarBcCatalogos(perfilDoCiclo, sessaoDoCiclo);
+        puxouBcCat = 1;
+      }
       PRONTO_PUBLICAR(estruturaCedo, 1);
       cBiblio = puxarBiblioteca(perfilDoCiclo, &bibBlob);
       cBiblio = guardarOuCopia(CC_BIBLIOTECA, perfilDoCiclo, cBiblio, &bibBlob);
@@ -1774,8 +1782,9 @@ static void *rodar(void *u) {
         contapend_enviar();
         contapend_reenviar();
       }
-    } else if (perfilDoCicloAtual()) {
+    } else if (perfilDoCicloAtual() && !puxouBcCat) {
       puxarBcCatalogos(perfilDoCiclo, sessaoDoCiclo);
+      puxouBcCat = 1;
     }
     estado = SYNC_PRONTO;
     PRONTO_PUBLICAR(fioPronto, 1);
@@ -2097,28 +2106,29 @@ static int aplicarEstruturaDaConta(int medir) {
       catordem_cache_gravar(perfis_ativo(), sessao_usuario(), catHomeBlob);
       if (catordem_tem_ocultar_nao_lancados())
         ajustes_definir_ocultar_nao_lancados(catordem_ocultar_nao_lancados());
-      {
-        long long remTs = catordem_updated_at();
-        if (remTs > 0) {
-          int pid = perfis_ativo();
-          char arq[40], *txt, buf[32];
-          long long prevTs = 0;
-          if (pid < 1 || pid > 6) pid = 1;
-          snprintf(arq, sizeof arq, "bc-home-ord-ts-p%d.txt", pid);
-          txt = dados_ler(arq);
-          if (txt) { prevTs = strtoll(txt, NULL, 10); free(txt); }
-          if (remTs > prevTs) {
-            aplicarOrdemNuvemEmFileiras();
-            snprintf(buf, sizeof buf, "%lld\n", remTs);
-            dados_gravar(arq, buf);
-            ordemNova = 1;
-          }
-        }
-      }
       // `hide_catalog_underline` e lido e NAO aplicado: nao ha sublinhado de
       // catalogo desenhado neste app. Ler ja evita confundir "a conta nao
       // mandou" com "a conta mandou false" quando a fileira ganhar rotulo.
       mudou = 1;
+    }
+    if (catordem_tem_ordem()) {
+      long long remTs = catordem_updated_at();
+      if (remTs > 0) {
+        int pid = perfis_ativo();
+        char arq[40], *txt, buf[32];
+        long long prevTs = 0;
+        if (pid < 1 || pid > 6) pid = 1;
+        snprintf(arq, sizeof arq, "bc-home-ord-ts-p%d.txt", pid);
+        txt = dados_ler(arq);
+        if (txt) { prevTs = strtoll(txt, NULL, 10); free(txt); }
+        if (remTs > prevTs) {
+          aplicarOrdemNuvemEmFileiras();
+          snprintf(buf, sizeof buf, "%lld\n", remTs);
+          dados_gravar(arq, buf);
+          ordemNova = 1;
+          mudou = 1;
+        }
+      }
     }
     free(catHomeBlob);
     catHomeBlob = NULL;
@@ -2393,10 +2403,12 @@ void sync_passo(unsigned agoraMs) {
   int blobAplicado = 0, ajustesMudaram = 0;
   if (temAjustesBlob && ajustesBlob && !ajustes_edicao_perfil()) {
     ajustesMudaram = ajustes_aplicar_blob(ajustesBlob);
+    ajustes_bc_cat_reaplicar_visibilidade();
     if (catordem_tem_ordem() && catordem_updated_at() > 0) {
       aplicarOrdemNuvemEmFileiras();
       desc_remontar_fileiras();
     }
+    ajustesSincronizarHashLocal();
     blobAplicado = 1;
     // O BLOB NAO E LIBERADO AQUI (mudou em #85): ele e a base da costura que
     // sobe no proximo ciclo. Quem o libera e o pull seguinte, que o substitui,

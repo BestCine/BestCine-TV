@@ -3804,10 +3804,44 @@ void ajustes_bc_cat_esquecer(void) {
   }
 }
 
-int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
+void ajustes_bc_cat_reaplicar_visibilidade(void) {
   static const char *const BC_STR_SLUGS[8] = {
     "netflix", "prime", "disney", "max", "globoplay", "appletv", "paramount", "crunchyroll"
   };
+  int tipoModo = ajustes_bc_str_tipo();
+#define BC_DESOCULTAR_SE_PERMITIDO(ch) do { \
+    if (!catordem_oculta((ch), (ch))) fil_desocultar_chave((ch)); \
+  } while (0)
+  if (lig(AJ_BC_LANCAMENTOS)) {
+    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_lancamentos_filmes");
+    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_series_lancamentos_series");
+  }
+  if (lig(AJ_BC_MOMENTO)) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_sessao_momento");
+  if (lig(AJ_BC_SAZONAL)) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_especial_sazonal");
+  if (lig(AJ_BC_TEMPO_ATIVO)) {
+    if (lig(AJ_BC_TEMPO_RAPIDOS)) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_tempo_rapidos");
+    if (lig(AJ_BC_TEMPO_MINI))    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_series_tempo_miniseries");
+    if (lig(AJ_BC_TEMPO_EPICOS))  BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_tempo_epicos");
+  }
+  if (lig(AJ_BC_STR_ATIVO)) {
+    unsigned sm = ajustes_bc_str_mascara();
+    for (int bi = 0; bi < 8; bi++) {
+      char ch[96];
+      if (!(sm & (1u << bi))) continue;
+      if (tipoModo != 2) {
+        snprintf(ch, sizeof ch, "bestcine_tmdb_br_movie_%s", BC_STR_SLUGS[bi]);
+        BC_DESOCULTAR_SE_PERMITIDO(ch);
+      }
+      if (tipoModo != 1) {
+        snprintf(ch, sizeof ch, "bestcine_tmdb_br_series_%s", BC_STR_SLUGS[bi]);
+        BC_DESOCULTAR_SE_PERMITIDO(ch);
+      }
+    }
+  }
+#undef BC_DESOCULTAR_SE_PERMITIDO
+}
+
+int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
   int pid, tipoNovo, limAtual, limAlvo, mudou = 0, mudouAj = 0;
   long long localTs;
   if (!rem) return 0;
@@ -3847,35 +3881,7 @@ int ajustes_bc_cat_aplicar_remoto(const AjustesBcCatCfg *rem, int perfil) {
     mudouAj = 1;
   }
 
-#define BC_DESOCULTAR_SE_PERMITIDO(ch) do { \
-    if (!catordem_oculta((ch), (ch))) fil_desocultar_chave((ch)); \
-  } while (0)
-  if (rem->lancamentos) {
-    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_lancamentos_filmes");
-    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_series_lancamentos_series");
-  }
-  if (rem->momento) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_sessao_momento");
-  if (rem->sazonal) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_especial_sazonal");
-  if (rem->tempoAtivo) {
-    if (rem->tempoRapidos) BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_tempo_rapidos");
-    if (rem->tempoMini)    BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_series_tempo_miniseries");
-    if (rem->tempoEpicos)  BC_DESOCULTAR_SE_PERMITIDO("bestcine_tmdb_br_movie_tempo_epicos");
-  }
-  if (rem->streamingAtivo) {
-    for (int bi = 0; bi < 8; bi++) {
-      char ch[96];
-      if (!(rem->streamingMask & (1u << bi))) continue;
-      if (tipoNovo != 2) {
-        snprintf(ch, sizeof ch, "bestcine_tmdb_br_movie_%s", BC_STR_SLUGS[bi]);
-        BC_DESOCULTAR_SE_PERMITIDO(ch);
-      }
-      if (tipoNovo != 1) {
-        snprintf(ch, sizeof ch, "bestcine_tmdb_br_series_%s", BC_STR_SLUGS[bi]);
-        BC_DESOCULTAR_SE_PERMITIDO(ch);
-      }
-    }
-  }
-#undef BC_DESOCULTAR_SE_PERMITIDO
+  ajustes_bc_cat_reaplicar_visibilidade();
 
   limAlvo = rem->tvRowLimit;
   if (limAlvo < FIL_LIMITE_MIN) limAlvo = FIL_LIMITE_MIN;
