@@ -3751,12 +3751,11 @@ static int linhaAnt = -1, focoVisto = -1;
 // veio — o AIOStreams do dono manda "11.1 GB | 30.1 Mbps |", o grupo, os
 // idiomas e o arquivo, cada um numa linha. Glifo que a Inter nao tem (o ⚡ e o
 // ⚑ do formatador) cai fora em text.c, sem virar quadrado.
-#define FOLHA_ADDON_LINHAS 5
-// Fora do foco a linha mostra so as 2 primeiras linhas do addon; a linha em
-// foco abre (mola abreFoco) e mostra todas, ate FOLHA_ADDON_LINHAS. Com 5
-// linhas em todas as fontes a lista caberia em 3 telas; assim ela continua
-// densa e a que se esta lendo abre inteira.
-#define FOLHA_ADDON_FECHADA 5
+#define FOLHA_ADDON_LINHAS 7
+// Fora do foco a linha mostra ate FOLHA_ADDON_FECHADA linhas do addon; o modo
+// Detalhado do BestCine envia 6 linhas (com tamanho, formato e seeds/duracao na
+// 6a linha), entao 7 garante que o tamanho do arquivo nunca seja cortado.
+#define FOLHA_ADDON_FECHADA 7
 #define FOLHA_ADDON_LD     28.0f
 static void linhaLimpa(char *d, size_t tam, const char *ini, size_t n) {
   size_t k = 0;
@@ -3775,6 +3774,7 @@ static const struct { const char *emoji, *icone; } EMOJI_ICONE[] = {
   { "\xF0\x9F\x8E\xAC", "aj_film" },         // 🎬
   { "\xF0\x9F\x92\xBE", "aj_hard-drive" },   // 💾
   { "\xF0\x9F\x91\xA4", "aj_users" },        // 👤
+  { "\xF0\x9F\x91\xA5", "aj_users" },        // 👥
   { "\xF0\x9F\x8E\x9E", "aj_film" },         // 🎞
   { "\xF0\x9F\x94\x8A", "aj_volume-2" },     // 🔊
   { "\xF0\x9F\x8C\x90", "aj_globe" },        // 🌐
