@@ -9452,6 +9452,181 @@ static int preCede(const char *id) {
   return 1;
 }
 
+// Cache em memoria da traducao TMDB -> IMDb (/tv|movie/{id}/external_ids).
+// Usado quando um titulo veio de catalogo TMDB ("tmdb:<id>") e precisa do
+// id IMDb ("tt...") para consultar /meta no Cinemeta sem repetir rede.
+#define TMDB_IMDB_CACHE_MAX 64
+typedef struct {
+  long tmdbId;
+  int ehSerie;
+  char tt[24];
+} TmdbImdbSlot;
+static pthread_mutex_t tmdbImdbTrava = PTHREAD_MUTEX_INITIALIZER;
+static TmdbImdbSlot tmdbImdbCache[TMDB_IMDB_CACHE_MAX];
+static int tmdbImdbProx;
+
+static int tmdbImdbResolver(const char *tipo, long tmdbId, char *outTt, size_t outCap) {
+  int ehSerie = (tipo && (!strcmp(tipo, "series") || !strcmp(tipo, "tv"))) ? 1 : 0;
+  const char *chave;
+  char url[256], tt[24] = "";
+  char *resp;
+  if (!outTt || outCap < 4) return 0;
+  outTt[0] = 0;
+  if (tmdbId <= 0) return 0;
+
+  pthread_mutex_lock(&tmdbImdbTrava);
+  for (int i = 0; i < TMDB_IMDB_CACHE_MAX; i++) {
+    if (tmdbImdbCache[i].tmdbId == tmdbId && tmdbImdbCache[i].ehSerie == ehSerie &&
+        tmdbImdbCache[i].tt[0]) {
+      snprintf(outTt, outCap, "%s", tmdbImdbCache[i].tt);
+      pthread_mutex_unlock(&tmdbImdbTrava);
+      return 1;
+    }
+  }
+  pthread_mutex_unlock(&tmdbImdbTrava);
+
+  chave = desc_chave_tmdb()[0] ? desc_chave_tmdb() : desc_chave_tmdb_reserva();
+  if (!chave || !chave[0]) return 0;
+  snprintf(url, sizeof url, "%s/%s/%ld/external_ids?api_key=%s",
+           TMDB, ehSerie ? "tv" : "movie", tmdbId, chave);
+  resp = rede_baixar(url, 12);
+  if (!resp) return 0;
+  js_texto(resp, NULL, "imdb_id", tt, sizeof tt);
+  free(resp);
+  if (!idbase_e_imdb(tt)) return 0;
+
+  pthread_mutex_lock(&tmdbImdbTrava);
+  {
+    int slot = -1;
+    for (int i = 0; i < TMDB_IMDB_CACHE_MAX; i++) {
+      if (tmdbImdbCache[i].tmdbId == tmdbId && tmdbImdbCache[i].ehSerie == ehSerie) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot < 0) {
+      slot = tmdbImdbProx % TMDB_IMDB_CACHE_MAX;
+      tmdbImdbProx = (tmdbImdbProx + 1) % TMDB_IMDB_CACHE_MAX;
+    }
+    tmdbImdbCache[slot].tmdbId = tmdbId;
+    tmdbImdbCache[slot].ehSerie = ehSerie;
+    snprintf(tmdbImdbCache[slot].tt, sizeof tmdbImdbCache[slot].tt, "%s", tt);
+  }
+  pthread_mutex_unlock(&tmdbImdbTrava);
+
+  snprintf(outTt, outCap, "%s", tt);
+  return 1;
+}
+
+// Fallback direto no TMDB (/tv/{id} + /tv/{id}/season/{s}) para series vindas
+// de catalogos TMDB que ainda nao tem imdb_id ou nao foram indexadas no Cinemeta.
+static void tmdbFallbackEpisodios(int alvoItem, const CatItem *base, long tmdbId,
+                                  const char *idEpBase, TempsPub *tpOut) {
+  const char *chave = desc_chave_tmdb()[0] ? desc_chave_tmdb() : desc_chave_tmdb_reserva();
+  const char *idioma = desc_tmdb_idioma();
+  char url[320], *tvJson;
+  int temps[CAT_TEMP_MAX], nTemps = 0;
+  CatEp *eps = NULL;
+  int nEps = 0;
+  if (!base || tmdbId <= 0 || !chave || !chave[0]) return;
+
+  snprintf(url, sizeof url, "%s/tv/%ld?api_key=%s&language=%s", TMDB, tmdbId, chave, idioma);
+  tvJson = rede_baixar(url, 12);
+  if (!tvJson) return;
+
+  {
+    const char *p = js_array(tvJson, NULL, "seasons");
+    while (p && nTemps < CAT_TEMP_MAX && nTemps < 20) {
+      const char *f = js_fim(p);
+      int sn = (int)js_num(p, f, "season_number", -1.0);
+      int ec = (int)js_num(p, f, "episode_count", 0.0);
+      if (sn >= 1 && ec > 0) {
+        int dup = 0;
+        for (int j = 0; j < nTemps; j++) if (temps[j] == sn) { dup = 1; break; }
+        if (!dup) temps[nTemps++] = sn;
+      }
+      p = js_prox(f);
+    }
+  }
+  free(tvJson);
+  if (nTemps <= 0 || preCede(base->imdb)) return;
+
+  for (int i = 0; i < nTemps; i++)
+    for (int j = i + 1; j < nTemps; j++)
+      if (temps[j] < temps[i]) { int t = temps[i]; temps[i] = temps[j]; temps[j] = t; }
+
+  eps = calloc(VIDEOS_MAX, sizeof *eps);
+  if (!eps) return;
+
+  for (int ti = 0; ti < nTemps && nEps < VIDEOS_MAX; ti++) {
+    char *sJson;
+    if (preCede(base->imdb)) break;
+    snprintf(url, sizeof url, "%s/tv/%ld/season/%d?api_key=%s&language=%s",
+             TMDB, tmdbId, temps[ti], chave, idioma);
+    sJson = rede_baixar(url, 12);
+    if (!sJson) continue;
+    const char *p = js_array(sJson, NULL, "episodes");
+    while (p && nEps < VIDEOS_MAX) {
+      const char *f = js_fim(p);
+      int epNum = (int)js_num(p, f, "episode_number", 0.0);
+      if (epNum > 0) {
+        CatEp *e = &eps[nEps++];
+        int rt;
+        double va;
+        char still[160] = "";
+        e->temporada = temps[ti];
+        e->episodio = epNum;
+        e->tmdbSerie = tmdbId;
+        e->tmdbT = temps[ti];
+        e->tmdbE = epNum;
+        js_texto(p, f, "name", e->nome, sizeof e->nome);
+        js_texto(p, f, "overview", e->sinopse, sizeof e->sinopse);
+        js_texto(p, f, "air_date", e->dataIso, sizeof e->dataIso);
+        if (e->dataIso[0]) desc_data_extenso(e->dataIso, e->data, sizeof e->data);
+        rt = (int)js_num(p, f, "runtime", 0.0);
+        if (rt > 0) snprintf(e->duracao, sizeof e->duracao, "%d min", rt);
+        va = js_num(p, f, "vote_average", 0.0);
+        if (va > 0.0) e->nota = (int)(va * 10.0 + 0.5);
+        js_texto(p, f, "still_path", still, sizeof still);
+        if (still[0] == '/')
+          snprintf(e->thumb, sizeof e->thumb, "https://image.tmdb.org/t/p/w500%s", still);
+        if (idEpBase && idEpBase[0])
+          snprintf(e->vid, sizeof e->vid, "%s:%d:%d", idEpBase, temps[ti], epNum);
+      }
+      p = js_prox(f);
+    }
+    free(sJson);
+  }
+
+  if (nEps > 0 && !preCede(base->imdb)) {
+    CatItem edit = *base;
+    int pubTemps[CAT_TEMP_MAX], nPubTemps = 0;
+    for (int i = 0; i < nEps && nPubTemps < CAT_TEMP_MAX; i++) {
+      int dup = 0;
+      for (int j = 0; j < nPubTemps; j++) if (pubTemps[j] == eps[i].temporada) { dup = 1; break; }
+      if (!dup) pubTemps[nPubTemps++] = eps[i].temporada;
+    }
+    if (tpOut) {
+      tpOut->n = nPubTemps;
+      memcpy(tpOut->t, pubTemps, sizeof(int) * (size_t)nPubTemps);
+    }
+    edit.nTemporadas = nPubTemps;
+    memcpy(edit.temporadas, pubTemps, sizeof(int) * (size_t)nPubTemps);
+    edit.epsParciais = 0;
+    if (edit.tmdb <= 0) edit.tmdb = tmdbId;
+    alvoItem = epPublicacaoIniciar(alvoItem);
+    if (alvoItem >= 0) {
+      descCatEpisodios(alvoItem, eps, nEps);
+      if (!tpOut) descCatAtualizar(cat_atualizar_item, alvoItem, &edit);
+    }
+    pthread_mutex_unlock(&epPedidoTrava);
+    printf("[desc] %s: %d episodio(s) em %d temporada(s) via fallback TMDB (tmdb:%ld)\n",
+           edit.titulo, nEps, nPubTemps, tmdbId);
+    fflush(stdout);
+  }
+  free(eps);
+}
+
 static void *buscarEps(void *u) {
   EpPedido *pedido = epPedidoAtual();
   int alvoItem = pedido ? pedido->item : epItem;
@@ -9531,6 +9706,9 @@ static void *buscarEps(void *u) {
   // idbase_copiar: "kitsu:41370" fica inteiro (cortar no primeiro ':' dava
   // "kitsu"); para o IMDb e o mesmo corte de sempre.
   idbase_copiar(it->imdb, serie, sizeof serie);
+  long tmdbIdOrig = base.tmdb;
+  if (tmdbIdOrig <= 0 && !strncmp(serie, "tmdb:", 5))
+    tmdbIdOrig = strtol(serie + 5, NULL, 10);
 
   if (viaCatalogo) {
     corpo = strdup(mf.corpo[0]);   // o resto do fio libera `corpo` como sempre
@@ -9538,22 +9716,47 @@ static void *buscarEps(void *u) {
   } else
   for (ti = 0; ti < nTipos; ti++) {
     char chave[96];
+    char idPedido[64];
     int ultimo = ti == nTipos - 1;
+    snprintf(idPedido, sizeof idPedido, "%s", serie);
+    // Itens vindos de catalogos TMDB chegam como "tmdb:<id>". O Cinemeta
+    // so aceita id IMDb ("tt..."), entao resolvemos via /external_ids do TMDB
+    // antes de consultar o /meta — zero trafego no back-end e cache em memoria.
+    if (!strncmp(idPedido, "tmdb:", 5) && tmdbIdOrig > 0) {
+      char ttRes[24] = "";
+      if (tmdbImdbResolver(tipos[ti], tmdbIdOrig, ttRes, sizeof ttRes)) {
+        snprintf(idPedido, sizeof idPedido, "%s", ttRes);
+        snprintf(serie, sizeof serie, "%s", ttRes);
+        printf("[desc] %s: tmdb:%ld -> %s (external_ids)\n", it->titulo, tmdbIdOrig, serie);
+        fflush(stdout);
+      } else {
+        if (ultimo) break;
+        continue;
+      }
+    }
     // A CHAVE DO CACHE LEVA O TIPO. Era so o id, e /meta/movie/tt13293588 e
     // /meta/series/tt13293588 sao titulos DIFERENTES no Cinemeta: aberto uma
     // vez como filme, o corpo errado ficava no cache e a abertura seguinte,
     // ja como serie, lia "meta do cache" com 0 episodios (log 2043).
-    desc_meta_chave(chave, sizeof chave, tipos[ti], serie);
+    desc_meta_chave(chave, sizeof chave, tipos[ti], idPedido);
     free(corpo);
     corpo = metaCacheObter(chave);
     marco(corpo ? "episodios: meta do cache" : "episodios: baixando meta");
     if (!corpo) {
-      corpo = metaprov_meta(tipos[ti], serie, 25, NULL);
+      corpo = metaprov_meta(tipos[ti], idPedido, 25, NULL);
       if (!corpo) { if (ultimo) break; continue; }
       metaCacheGuardar(chave, corpo);
     }
     ehFilme = strcmp(tipos[ti], "series") != 0;
     if (ultimo || desc_meta_tem_temporadas(corpo)) break;
+  }
+  if (!viaCatalogo && !corpo && !preCede(meuId) && tmdbIdOrig > 0 &&
+      (!strcmp(orig->tipo, "series") || (nTipos > 0 && !strcmp(tipos[0], "series")))) {
+    tmdbFallbackEpisodios(alvoItem, &base, tmdbIdOrig,
+                          idbase_e_imdb(serie) ? serie : it->imdb, NULL);
+    metaFontesLiberar(&mf);
+    epConcluir();
+    return NULL;
   }
   if (!corpo || preCede(meuId)) { metaFontesLiberar(&mf); free(corpo); epConcluir(); return NULL; }
   if (nTipos > 1) {
@@ -9589,6 +9792,10 @@ static void *buscarEps(void *u) {
     // episodios acima do teto "sabia mais" so por nao estar cortada.
     if (nCine >= VIDEOS_MAX) nCine = desc_meta_n_episodios(corpo);
     epsDoAddon = episodiosDoAddon(alvoItem, serie, it->titulo, corpo, nCine, aplicar, &tp);
+    if (nCine == 0 && !epsDoAddon && tmdbIdOrig > 0 && !preCede(meuId)) {
+      tmdbFallbackEpisodios(alvoItem, &base, tmdbIdOrig,
+                            idbase_e_imdb(serie) ? serie : it->imdb, &tp);
+    }
   }
   // O MAPA DE EPISODIOS VISTOS NAO E PEDIDO AQUI, e essa linha existe para dizer
   // por que: extras.c JA baixa /shows/<id>/progress/watched ao abrir o titulo,
