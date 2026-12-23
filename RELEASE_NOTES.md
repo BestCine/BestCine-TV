@@ -1,24 +1,21 @@
-## 📺 BestCine TV v1.1.35 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.36 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.35)
-- **Novo motor P2P nativo em C# (`MonoTorrent 2.0.7`) exclusivo para Samsung Tizen 4.0 / 5.0 / 5.5 (`NuvioTpk40`):**
-  - Motor totalmente isolado no pacote `NuvioTpk40` (TVs Samsung linhas `NU` / `RU` / `TU`, 2018–2020), preservando integralmente o motor nativo das TVs Tizen 6+ (`NuvioTpk60`, `NuvioTpk65` e `NuvioTpk`).
-  - Controle de memória reduzido (4–8 MB de cache em RAM), janela deslizante em disco com limpeza automática ao sair do vídeo, suporte a pendrive USB em *Ajustes › P2P* e descoberta otimizada de peers (cache DHT/metadados e reforço de trackers públicos).
-- **Correção de Temporadas e Episódios em séries dos catálogos TMDB:**
-  - Séries abertas a partir de fileiras baseadas em TMDB (*Lançamentos*, *Streaming Brasil*, *Tempo/Duração*, *Sessão do Momento*, *Sazonal* e *Explorar*) agora resolvem automaticamente o identificador IMDb via `/external_ids` (com cache em memória) antes de carregar temporadas e episódios, além de contar com fallback direto pelas temporadas do TMDB caso o título ainda não esteja indexado no provedor principal.
-- **Sincronização em Nuvem completa (Site ↔ PC/Celular ↔ Smart TVs — Perfil Primário e Secundários):**
-  - Sincronização por perfil dos **Catálogos Inteligentes**, **Limite de fileiras** e da opção **Catálogos padrão na Home** (*Filmes Populares* e *Séries Populares*).
-  - Corrigido conflito em que snapshots antigos de dispositivo (`c_devices_v1`) revertiam plataformas de streaming desativadas no painel web ou o limite de fileiras.
-  - Ordem padrão da Tela Inicial alinhada com o painel web e o BestCine PC/Celular: *Filmes Populares* (#1) e *Séries Populares* (#2) passam a aparecer sempre no topo na ordem padrão, com atualização automática do snapshot (`snap=3`) em aparelhos já instalados — sem necessidade de limpar cache.
-  - Reserva garantida de vagas para os catálogos nativos (`DECL_MAX`) e liberação de entradas órfãs (`FIL_MAX`) quando há addons externos com centenas de catálogos.
-  - Persistência imediata dos ajustes por perfil (`ajustes-p<N>.txt`) ao aplicar atualizações remotas e sincronização entre TVs preservando alterações locais.
-- **Tela Explorar (Gêneros):**
-  - Corrigida a contagem exibida nos cartões de gênero para corresponder exatamente à quantidade real de títulos disponíveis ao abrir cada categoria.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.36)
+- **Motor P2P nativo em C# na Samsung Tizen 4.0 / 5.0 / 5.5 (`NuvioTpk40`, Tizen 6+ preservada):**
+  - Armazenamento em modo **piece-files (blocos fixos de 1 MB)** com remoção automática em tempo real dos blocos já assistidos atrás do player (`File.Delete`), funcionando em qualquer armazenamento (inclusive pendrive FAT32) sem acumular espaço em disco.
+  - Ajuste do piso de janela de cache no `NuvioTpk40` para rodar com folga mesmo em TVs Tizen 4 com pouco espaço interno livre (~200–270 MB).
+  - Descoberta e estabilidade de peers aprimoradas (cache DHT persistente na pasta de dados do app, anúncio paralelo de trackers públicos por tier, ajuste de conexões TCP e remoção de UPnP bloqueado pelo sandbox da TV).
+- **Correção de Temporadas e Episódios ao abrir séries pela Tela Inicial (todas as plataformas):**
+  - Séries com identificador `tmdb:` abertas diretamente pelas fileiras da Tela Inicial agora resolvem automaticamente o ID IMDb antes da consulta principal e aplicam fallback direto de temporadas e episódios do TMDB quando necessário (Android TV / Fire TV, LG webOS e Samsung Tizen).
+- **Tamanho do arquivo no modo *Detalhado* das fontes (todas as plataformas):**
+  - Aumentado o limite de linhas dos cartões de fontes (`5 → 7`) e mapeado o ícone de seeds/peers, exibindo corretamente a última linha com tamanho do arquivo, formato e seeds no modo *Detalhado*.
+- **Títulos das fileiras no Fire OS 5/6 / Android 7 (Fire TV Stick):**
+  - Corrigida a formatação UTF-8 nas chamadas internas de texto que fazia os títulos das fileiras nativas da Tela Inicial ficarem ocultos em dispositivos com libc Bionic antiga.
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões da conta **BestCine**, **Trakt** e **Simkl** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 
