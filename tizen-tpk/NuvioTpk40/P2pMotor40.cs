@@ -349,7 +349,10 @@ namespace NuvioTpk
 
         sealed class PieceFilesWriter : IPieceWriter
         {
-            const int DEFAULT_CHUNK_SIZE = 2 * 1024 * 1024;
+            // Tamanho FIXO de 1 MiB por arquivo de bloco (relativo ao offset do arquivo):
+            // nunca muda apos metadata chegar (zero corrida de hash na peca 0) e apaga
+            // blocos antigos com File.Delete() em qualquer sistema de arquivos (inclusive FAT32).
+            public const int CHUNK_SIZE = 1 * 1024 * 1024;
             const int MAX_OPEN_HANDLES = 6;
 
             sealed class OpenHandle
@@ -368,10 +371,9 @@ namespace NuvioTpk
 
             readonly string rootDir;
             readonly object ioLock = new object();
-            readonly Dictionary<string, int> filePieceLengths = new Dictionary<string, int>(StringComparer.Ordinal);
             readonly Dictionary<string, string> fileDirs = new Dictionary<string, string>(StringComparer.Ordinal);
             readonly Dictionary<string, OpenHandle> openHandles = new Dictionary<string, OpenHandle>(StringComparer.Ordinal);
-            readonly Dictionary<string, long> pieceFileSizes = new Dictionary<string, long>(StringComparer.Ordinal);
+            readonly Dictionary<string, long> chunkFileSizes = new Dictionary<string, long>(StringComparer.Ordinal);
 
             long tickSeq;
             long trackedBytes;
@@ -385,30 +387,20 @@ namespace NuvioTpk
 
             public long TrackedBytesOnDisk => Interlocked.Read(ref trackedBytes);
 
-            public void RegisterFile(ITorrentFileInfo file, int pieceLength)
+            public long EvictChunk(ITorrentFileInfo file, int chunkIdx)
             {
-                if (file == null || string.IsNullOrEmpty(file.FullPath) || pieceLength <= 0) return;
-                lock (ioLock)
-                {
-                    filePieceLengths[file.FullPath] = pieceLength;
-                    GetOrCreateFileDirLocked(file.FullPath, false);
-                }
-            }
-
-            public long EvictPiece(ITorrentFileInfo file, int absPieceIdx)
-            {
-                if (file == null || string.IsNullOrEmpty(file.FullPath) || absPieceIdx < 0) return 0;
+                if (file == null || string.IsNullOrEmpty(file.FullPath) || chunkIdx < 0) return 0;
                 lock (ioLock)
                 {
                     if (disposed) return 0;
                     string dir = GetOrCreateFileDirLocked(file.FullPath, false);
-                    string p = Path.Combine(dir, $"p_{absPieceIdx:D6}.bin");
+                    string p = Path.Combine(dir, $"c_{chunkIdx:D6}.bin");
                     CloseHandleLocked(p);
                     long freed = 0;
-                    if (pieceFileSizes.TryGetValue(p, out long known))
+                    if (chunkFileSizes.TryGetValue(p, out long known))
                     {
                         freed = known;
-                        pieceFileSizes.Remove(p);
+                        chunkFileSizes.Remove(p);
                     }
                     try
                     {
@@ -440,7 +432,7 @@ namespace NuvioTpk
                     CloseHandlesWithPrefixLocked(dir);
                     var toRemove = new List<string>();
                     long freed = 0;
-                    foreach (var kv in pieceFileSizes)
+                    foreach (var kv in chunkFileSizes)
                     {
                         if (kv.Key.StartsWith(dir, StringComparison.Ordinal))
                         {
@@ -448,12 +440,11 @@ namespace NuvioTpk
                             freed += kv.Value;
                         }
                     }
-                    foreach (var k in toRemove) pieceFileSizes.Remove(k);
+                    foreach (var k in toRemove) chunkFileSizes.Remove(k);
                     if (freed > 0)
                         Interlocked.Add(ref trackedBytes, -Math.Min(freed, Interlocked.Read(ref trackedBytes)));
                     TryDeleteDir(dir);
                     fileDirs.Remove(file.FullPath);
-                    filePieceLengths.Remove(file.FullPath);
                 }
             }
 
@@ -465,25 +456,22 @@ namespace NuvioTpk
                 lock (ioLock)
                 {
                     if (disposed) return ReusableTask.FromResult(0);
-                    int pieceLen = GetPieceLengthLocked(file);
                     string dir = GetOrCreateFileDirLocked(file.FullPath, false);
-                    long curAbs = file.OffsetInTorrent + offset;
-                    long fileEndAbs = file.OffsetInTorrent + file.Length;
+                    long cur = offset;
+                    long fileLen = file.Length;
                     int remaining = count;
                     int curBuf = bufferOffset;
                     int totalRead = 0;
 
-                    while (remaining > 0 && curAbs < fileEndAbs)
+                    while (remaining > 0 && cur < fileLen)
                     {
-                        int pieceIdx = (int)(curAbs / pieceLen);
-                        long pieceStartAbs = Math.Max(file.OffsetInTorrent, (long)pieceIdx * pieceLen);
-                        long pieceEndAbs = Math.Min(fileEndAbs, (long)(pieceIdx + 1) * pieceLen);
-                        long localOff = curAbs - pieceStartAbs;
-                        int want = (int)Math.Min(remaining, pieceEndAbs - curAbs);
+                        int chunkIdx = (int)(cur / CHUNK_SIZE);
+                        long localOff = cur - (long)chunkIdx * CHUNK_SIZE;
+                        int want = (int)Math.Min(remaining, Math.Min((long)CHUNK_SIZE - localOff, fileLen - cur));
                         if (want <= 0) break;
 
-                        string piecePath = Path.Combine(dir, $"p_{pieceIdx:D6}.bin");
-                        FileStream fs = GetOrOpenHandleLocked(piecePath, false);
+                        string chunkPath = Path.Combine(dir, $"c_{chunkIdx:D6}.bin");
+                        FileStream fs = GetOrOpenHandleLocked(chunkPath, false);
                         if (fs == null) break;
 
                         if (localOff >= fs.Length) break;
@@ -492,7 +480,7 @@ namespace NuvioTpk
                         if (got <= 0) break;
 
                         totalRead += got;
-                        curAbs += got;
+                        cur += got;
                         curBuf += got;
                         remaining -= got;
                         if (got < want) break;
@@ -510,36 +498,33 @@ namespace NuvioTpk
                 lock (ioLock)
                 {
                     if (disposed) return ReusableTask.CompletedTask;
-                    int pieceLen = GetPieceLengthLocked(file);
                     string dir = GetOrCreateFileDirLocked(file.FullPath, true);
-                    long curAbs = file.OffsetInTorrent + offset;
-                    long fileEndAbs = file.OffsetInTorrent + file.Length;
+                    long cur = offset;
+                    long fileLen = file.Length;
                     int remaining = count;
                     int curBuf = bufferOffset;
 
-                    while (remaining > 0 && curAbs < fileEndAbs)
+                    while (remaining > 0 && cur < fileLen)
                     {
-                        int pieceIdx = (int)(curAbs / pieceLen);
-                        long pieceStartAbs = Math.Max(file.OffsetInTorrent, (long)pieceIdx * pieceLen);
-                        long pieceEndAbs = Math.Min(fileEndAbs, (long)(pieceIdx + 1) * pieceLen);
-                        long localOff = curAbs - pieceStartAbs;
-                        int toWrite = (int)Math.Min(remaining, pieceEndAbs - curAbs);
+                        int chunkIdx = (int)(cur / CHUNK_SIZE);
+                        long localOff = cur - (long)chunkIdx * CHUNK_SIZE;
+                        int toWrite = (int)Math.Min(remaining, Math.Min((long)CHUNK_SIZE - localOff, fileLen - cur));
                         if (toWrite <= 0) break;
 
-                        string piecePath = Path.Combine(dir, $"p_{pieceIdx:D6}.bin");
-                        FileStream fs = GetOrOpenHandleLocked(piecePath, true);
+                        string chunkPath = Path.Combine(dir, $"c_{chunkIdx:D6}.bin");
+                        FileStream fs = GetOrOpenHandleLocked(chunkPath, true);
                         fs.Seek(localOff, SeekOrigin.Begin);
                         fs.Write(buffer, curBuf, toWrite);
 
                         long newLen = fs.Length;
-                        pieceFileSizes.TryGetValue(piecePath, out long oldLen);
+                        chunkFileSizes.TryGetValue(chunkPath, out long oldLen);
                         if (newLen > oldLen)
                         {
-                            pieceFileSizes[piecePath] = newLen;
+                            chunkFileSizes[chunkPath] = newLen;
                             Interlocked.Add(ref trackedBytes, newLen - oldLen);
                         }
 
-                        curAbs += toWrite;
+                        cur += toWrite;
                         curBuf += toWrite;
                         remaining -= toWrite;
                     }
@@ -570,7 +555,7 @@ namespace NuvioTpk
                     if (!Directory.Exists(dir)) return ReusableTask.FromResult(false);
                     try
                     {
-                        foreach (var _ in Directory.EnumerateFiles(dir, "p_*.bin"))
+                        foreach (var _ in Directory.EnumerateFiles(dir, "c_*.bin"))
                             return ReusableTask.FromResult(true);
                     }
                     catch { }
@@ -609,21 +594,8 @@ namespace NuvioTpk
                         fileDirs[fullPath] = dir;
                         fileDirs.Remove(file.FullPath);
                     }
-                    if (filePieceLengths.TryGetValue(file.FullPath, out int pl))
-                    {
-                        filePieceLengths[fullPath] = pl;
-                        filePieceLengths.Remove(file.FullPath);
-                    }
                 }
                 return ReusableTask.CompletedTask;
-            }
-
-            int GetPieceLengthLocked(ITorrentFileInfo file)
-            {
-                if (!string.IsNullOrEmpty(file.FullPath) &&
-                    filePieceLengths.TryGetValue(file.FullPath, out int pl) && pl > 0)
-                    return pl;
-                return DEFAULT_CHUNK_SIZE;
             }
 
             string GetOrCreateFileDirLocked(string fullPath, bool createOnDisk)
@@ -638,22 +610,22 @@ namespace NuvioTpk
                 return dir;
             }
 
-            FileStream GetOrOpenHandleLocked(string piecePath, bool create)
+            FileStream GetOrOpenHandleLocked(string chunkPath, bool create)
             {
                 long tick = ++tickSeq;
-                if (openHandles.TryGetValue(piecePath, out OpenHandle h))
+                if (openHandles.TryGetValue(chunkPath, out OpenHandle h))
                 {
                     h.LastUsedTick = tick;
                     return h.Stream;
                 }
-                if (!create && !File.Exists(piecePath))
+                if (!create && !File.Exists(chunkPath))
                     return null;
 
                 EvictLruIfFullLocked();
                 var mode = create ? FileMode.OpenOrCreate : FileMode.Open;
                 var access = create ? FileAccess.ReadWrite : FileAccess.Read;
-                var fs = new FileStream(piecePath, mode, access, FileShare.ReadWrite, 4096, FileOptions.RandomAccess);
-                openHandles[piecePath] = new OpenHandle(piecePath, fs, tick);
+                var fs = new FileStream(chunkPath, mode, access, FileShare.ReadWrite, 4096, FileOptions.RandomAccess);
+                openHandles[chunkPath] = new OpenHandle(chunkPath, fs, tick);
                 return fs;
             }
 
@@ -676,11 +648,11 @@ namespace NuvioTpk
                 }
             }
 
-            void CloseHandleLocked(string piecePath)
+            void CloseHandleLocked(string chunkPath)
             {
-                if (openHandles.TryGetValue(piecePath, out OpenHandle h))
+                if (openHandles.TryGetValue(chunkPath, out OpenHandle h))
                 {
-                    openHandles.Remove(piecePath);
+                    openHandles.Remove(chunkPath);
                     try { h.Stream.Dispose(); } catch { }
                 }
             }
@@ -718,7 +690,7 @@ namespace NuvioTpk
                         try { kv.Value.Stream.Dispose(); } catch { }
                     }
                     openHandles.Clear();
-                    pieceFileSizes.Clear();
+                    chunkFileSizes.Clear();
                     Interlocked.Exchange(ref trackedBytes, 0);
                 }
             }
@@ -748,6 +720,7 @@ namespace NuvioTpk
             public readonly CancellationTokenSource StreamCts = new CancellationTokenSource();
             public readonly SemaphoreSlim ReadLock = new SemaphoreSlim(1, 1);
             public readonly object EvictedLock = new object();
+            public readonly HashSet<int> EvictedChunks = new HashSet<int>();
             public readonly HashSet<int> EvictedPieces = new HashSet<int>();
 
             readonly object readerGate = new object();
@@ -822,12 +795,12 @@ namespace NuvioTpk
             const int CONN_TIMEOUT_SECS = 4;
             const int MAX_UPLOAD_TV = 128 * 1024;           // 128 KB/s max upload na TV
 
-            // Janela deslizante enxuta em modo piece-files (~72 MB ativos)
-            const long READ_AHEAD_HIGH_BYTES = 32L << 20;   // freia download se >= 32 MB a frente do player
-            const long READ_AHEAD_LOW_BYTES = 16L << 20;    // retoma velocidade total abaixo de 16 MB
-            const long HEAD_KEEP_BYTES = 8L << 20;          // preserva cabecalho (MP4/MKV)
-            const long TAIL_KEEP_BYTES = 8L << 20;          // preserva moov/Cues no fim do arquivo
-            const long BEHIND_KEEP_BYTES = 24L << 20;       // preserva 24 MB atras do player para seek curto instantaneo
+            // Janela deslizante ultra-enxuta em modo piece-files (~48 MB ativos — roda ate com 200-270 MB livres na TV!)
+            const long READ_AHEAD_HIGH_BYTES = 24L << 20;   // freia download se >= 24 MB a frente do player
+            const long READ_AHEAD_LOW_BYTES = 12L << 20;    // retoma velocidade total abaixo de 12 MB
+            const long HEAD_KEEP_BYTES = 4L << 20;          // preserva cabecalho (MP4/MKV)
+            const long TAIL_KEEP_BYTES = 4L << 20;          // preserva moov/Cues no fim do arquivo
+            const long BEHIND_KEEP_BYTES = 16L << 20;       // preserva 16 MB atras do player para seek curto instantaneo
             const int MAX_PERSISTENT_META_FILES = 12;
 
             // Trackers publicos rapidos (UDP + HTTP/HTTPS) adicionados como tiers independentes
@@ -893,20 +866,6 @@ namespace NuvioTpk
                 catch { }
             }
 
-            static int PickListenPort()
-            {
-                try
-                {
-                    var rng = new Random();
-                    int p = rng.Next(51200, 58900);
-                    return p;
-                }
-                catch
-                {
-                    return 0;
-                }
-            }
-
             readonly string cacheDir;
             readonly string persistentDhtDir;
             readonly ulong maxUploadBps;
@@ -937,8 +896,7 @@ namespace NuvioTpk
                 pieceWriter = new PieceFilesWriter(cacheDir);
 
                 int diskCache = (int)Math.Min(Math.Max(ram, 4UL << 20), 8UL << 20);
-                int listenPort = PickListenPort();
-                engine = CreateEngineWithFallback(persistentDhtDir, diskCache, listenPort, (int)maxUploadBps);
+                engine = new ClientEngine(BuildEngineSettings(persistentDhtDir, diskCache, (int)maxUploadBps));
 
                 // Pluga o gravador piece-files ANTES de adicionar qualquer torrent
                 engine.ChangePieceWriterAsync(pieceWriter).GetAwaiter().GetResult();
@@ -948,35 +906,22 @@ namespace NuvioTpk
                 httpPort = ((IPEndPoint)httpListener.LocalEndpoint).Port;
                 Task.Run(() => AcceptLoopAsync(engineCts.Token));
 
-                Log($"instancia iniciada em 127.0.0.1:{httpPort} (piece-files, ramCache={diskCache >> 20}MB, janela={janela >> 20}MB, dhtDir={persistentDhtDir}, port={listenPort})");
+                Log($"instancia iniciada em 127.0.0.1:{httpPort} (piece-files 1MB, ramCache={diskCache >> 20}MB, janela={janela >> 20}MB, dhtDir={persistentDhtDir})");
             }
 
-            static ClientEngine CreateEngineWithFallback(string dhtCacheDir, int diskCache, int listenPort, int maxUpload)
-            {
-                try
-                {
-                    return new ClientEngine(BuildEngineSettings(dhtCacheDir, diskCache, listenPort, maxUpload, true));
-                }
-                catch (Exception ex)
-                {
-                    Log($"engine com porta {listenPort}/UPnP falhou ({ex.Message}); tentando porta automatica");
-                    return new ClientEngine(BuildEngineSettings(dhtCacheDir, diskCache, 0, maxUpload, false));
-                }
-            }
-
-            static EngineSettings BuildEngineSettings(string dhtCacheDir, int diskCache, int listenPort, int maxUpload, bool allowUpnp)
+            static EngineSettings BuildEngineSettings(string dhtCacheDir, int diskCache, int maxUpload)
             {
                 var sb = new EngineSettingsBuilder
                 {
                     CacheDirectory = dhtCacheDir,
-                    AllowPortForwarding = allowUpnp,
+                    AllowPortForwarding = false,
                     AllowLocalPeerDiscovery = false,
                     AutoSaveLoadDhtCache = true,
                     AutoSaveLoadFastResume = false,
                     AutoSaveLoadMagnetLinkMetadata = true,
                     ConnectionTimeout = TimeSpan.FromSeconds(CONN_TIMEOUT_SECS),
-                    ListenPort = listenPort,
-                    DhtPort = listenPort,
+                    ListenPort = 0,
+                    DhtPort = 0,
                     DiskCacheBytes = diskCache,
                     MaximumConnections = MAX_CONEXOES_TV,
                     MaximumHalfOpenConnections = MAX_HALF_OPEN_TV,
@@ -1063,11 +1008,9 @@ namespace NuvioTpk
 
                         if (metaCts.IsCancellationRequested || Volatile.Read(ref disposed) != 0) return;
 
-                        // Registra o PieceLength real de cada arquivo no PieceFilesWriter e desativa ate o player escolher
-                        int pl = mgr.PieceLength;
+                        // Desativa todos os arquivos ate o player escolher o video alvo
                         foreach (var f in mgr.Files)
                         {
-                            pieceWriter.RegisterFile(f, pl);
                             try { await mgr.SetFilePriorityAsync(f, Priority.DoNotDownload).ConfigureAwait(false); }
                             catch { }
                         }
@@ -1153,10 +1096,8 @@ namespace NuvioTpk
                     {
                         FecharStreamAtual(null);
 
-                        int pl = mgr.PieceLength;
                         for (int i = 0; i < mgr.Files.Count; i++)
                         {
-                            pieceWriter.RegisterFile(mgr.Files[i], pl);
                             Priority prio = (i == (int)idx) ? Priority.Normal : Priority.DoNotDownload;
                             try { await mgr.SetFilePriorityAsync(mgr.Files[i], prio).ConfigureAwait(false); }
                             catch { }
@@ -1351,42 +1292,55 @@ namespace NuvioTpk
                     await mgr.UpdateSettingsAsync(sb.ToSettings()).ConfigureAwait(false);
                 }
 
-                // 2) Janela deslizante em modo piece-files: apaga pecas antigas atras do player via File.Delete()
+                // 2) Janela deslizante em modo piece-files (blocos fixos de 1 MiB):
+                // apaga blocos antigos atras do player via File.Delete() assim que o cache cresce.
                 if (janelaBytes == 0 || (ulong)st.Length <= janelaBytes) return;
                 long discoAtual = pieceWriter.TrackedBytesOnDisk;
-                long gatilho = Math.Min((long)(janelaBytes * 35UL / 100UL), 80L << 20);
+                long gatilho = Math.Min((long)(janelaBytes * 35UL / 100UL), 36L << 20);
                 if (discoAtual < gatilho) return;
 
                 long minEvictOff = HEAD_KEEP_BYTES;
                 long maxEvictOff = Math.Min(readPos - BEHIND_KEEP_BYTES, st.Length - TAIL_KEEP_BYTES);
-                if (maxEvictOff <= minEvictOff + pieceLen) return;
+                if (maxEvictOff <= minEvictOff + PieceFilesWriter.CHUNK_SIZE) return;
 
-                int firstAbs = (int)((st.File.OffsetInTorrent + minEvictOff + pieceLen - 1) / pieceLen);
-                int lastAbs = (int)((st.File.OffsetInTorrent + maxEvictOff) / pieceLen) - 1;
-                if (firstAbs < st.File.StartPieceIndex) firstAbs = st.File.StartPieceIndex;
-                if (lastAbs > st.File.EndPieceIndex) lastAbs = st.File.EndPieceIndex;
+                int firstChunk = (int)((minEvictOff + PieceFilesWriter.CHUNK_SIZE - 1) / PieceFilesWriter.CHUNK_SIZE);
+                int lastChunk = (int)(maxEvictOff / PieceFilesWriter.CHUNK_SIZE) - 1;
 
-                for (int absPiece = firstAbs; absPiece <= lastAbs; absPiece++)
+                for (int chunkIdx = firstChunk; chunkIdx <= lastChunk; chunkIdx++)
                 {
-                    if (absPiece < 0 || absPiece >= bf.Length || !bf[absPiece]) continue;
+                    bool jaApagado;
+                    lock (st.EvictedLock) { jaApagado = st.EvictedChunks.Contains(chunkIdx); }
+                    if (jaApagado) continue;
 
-                    // Garante que a peca inteira fica estritamente dentro da faixa apagavel
-                    long pStartRel = Math.Max(0L, (long)absPiece * pieceLen - st.File.OffsetInTorrent);
-                    long pEndRel = Math.Min(st.Length, (long)(absPiece + 1) * pieceLen - st.File.OffsetInTorrent);
-                    if (pStartRel < minEvictOff || pEndRel > maxEvictOff) continue;
+                    long cStartRel = (long)chunkIdx * PieceFilesWriter.CHUNK_SIZE;
+                    long cEndRel = Math.Min(st.Length, cStartRel + PieceFilesWriter.CHUNK_SIZE);
+                    if (cStartRel < minEvictOff || cEndRel > maxEvictOff) continue;
 
-                    bool jaApagada;
-                    lock (st.EvictedLock) { jaApagada = st.EvictedPieces.Contains(absPiece); }
-                    if (jaApagada) continue;
+                    // Verifica se todas as pecas do torrent que tocam este bloco ja foram baixadas
+                    // e ficam estritamente atras da janela de seguranca (nunca apaga peca ativa).
+                    int pIni = (int)Math.Max(st.File.StartPieceIndex, (st.File.OffsetInTorrent + cStartRel) / pieceLen);
+                    int pFim = (int)Math.Min(st.File.EndPieceIndex, (st.File.OffsetInTorrent + cEndRel - 1) / pieceLen);
+                    bool todasProntas = true;
+                    for (int p = pIni; p <= pFim; p++)
+                    {
+                        if (p < 0 || p >= bf.Length || !bf[p]) { todasProntas = false; break; }
+                        long pEndRel = Math.Min(st.Length, (long)(p + 1) * pieceLen - st.File.OffsetInTorrent);
+                        if (pEndRel > maxEvictOff) { todasProntas = false; break; }
+                    }
+                    if (!todasProntas) continue;
 
-                    long freed = pieceWriter.EvictPiece(st.File, absPiece);
-                    lock (st.EvictedLock) { st.EvictedPieces.Add(absPiece); }
+                    long freed = pieceWriter.EvictChunk(st.File, chunkIdx);
+                    lock (st.EvictedLock)
+                    {
+                        st.EvictedChunks.Add(chunkIdx);
+                        for (int p = pIni; p <= pFim; p++) st.EvictedPieces.Add(p);
+                    }
                     if (freed > 0)
                         Interlocked.Add(ref st.JanelaApagado, freed);
                 }
             }
 
-            // Se o usuario deu seek para tras em uma peca ja apagada pela janela,
+            // Se o usuario deu seek para tras em um trecho ja apagado pela janela,
             // desmarca apenas a janela de seek no BitField para rebaixar sob demanda.
             async Task RehabilitarPecasParaSeekAsync(ActiveStreamState st, long startOffset)
             {
@@ -1413,7 +1367,15 @@ namespace NuvioTpk
                     }
                     if (reabilitar != null)
                     {
-                        foreach (int p in reabilitar) st.EvictedPieces.Remove(p);
+                        foreach (int p in reabilitar)
+                        {
+                            st.EvictedPieces.Remove(p);
+                            long pStartRel = Math.Max(0L, (long)p * pieceLen - st.File.OffsetInTorrent);
+                            long pEndRel = Math.Min(st.Length, (long)(p + 1) * pieceLen - st.File.OffsetInTorrent);
+                            int cIni = (int)(pStartRel / PieceFilesWriter.CHUNK_SIZE);
+                            int cFim = (int)(Math.Max(pStartRel, pEndRel - 1) / PieceFilesWriter.CHUNK_SIZE);
+                            for (int c = cIni; c <= cFim; c++) st.EvictedChunks.Remove(c);
+                        }
                     }
                 }
 

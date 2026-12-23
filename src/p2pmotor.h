@@ -56,13 +56,19 @@
 #define P2PM_DURO_MAX_MB 1536
 #endif
 #endif
+#ifndef P2PM_LIVRE_MIN_MB
 #define P2PM_LIVRE_MIN_MB 256   // menos livre que isto ao subir: recusa
+#endif
 #define P2PM_RESERVA_MB   512   // limite FIXO (Ajustes): deixa ao menos isto livre na TV (#334)
+#ifndef P2PM_LIVRE_PISO_MB
 #define P2PM_LIVRE_PISO_MB 128  // vigia: o livre caiu abaixo disto (outro app): para
+#endif
 #ifndef P2PM_JANELA_MIN_MB      // #334: menor janela que toca um 4K (read-ahead + cabeca/cauda)
 #define P2PM_JANELA_MIN_MB 160
 #endif
+#ifndef P2PM_JANELA_FOLGA_MB
 #define P2PM_JANELA_FOLGA_MB 32 // #334: janela = teto duro menos isto (resume, pecas de borda)
+#endif
 #define P2PM_RAM_MB       16    // cache em memoria do motor
 #define P2PM_RAM_DURO_MB  32    // vigia: memory_cache_used acima disto: para
 #define P2PM_VIGIA_MS     2000

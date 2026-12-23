@@ -6,6 +6,15 @@
 //
 // Sem nftw e sem strcasestr/usleep: no .tpk o -include src/tpk.h chega antes
 // de qualquer _GNU_SOURCE e essas declaracoes somem (medido no p2p2).
+// No NuvioTpk40 (Tizen 4/5.5), o motor P2pMotor40 usa piece-files com janela
+// enxuta (~48-64 MB ativos) e File.Delete() em tempo real; TVs 2018-2019
+// costumam ter apenas 250-350 MB livres no total. Mantem Tizen 6+ intocado.
+#ifdef NV_TPK40
+#define P2PM_LIVRE_MIN_MB 180
+#define P2PM_LIVRE_PISO_MB 80
+#define P2PM_JANELA_MIN_MB 64
+#define P2PM_JANELA_FOLGA_MB 16
+#endif
 #include "p2pmotor.h"
 #include "p2p.h"
 #include "dados.h"
