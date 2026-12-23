@@ -413,14 +413,43 @@ namespace NuvioTpk
 
         sealed class MotorInstancia : IDisposable
         {
-            const int MAX_CONEXOES_TV = 36;
-            const int MAX_HALF_OPEN_TV = 8;
+            const int MAX_CONEXOES_TV = 48;
+            const int MAX_HALF_OPEN_TV = 16;
             const int MAX_UPLOAD_TV = 128 * 1024;          // 128 KB/s max upload na TV
             const long READ_AHEAD_HIGH_BYTES = 48L << 20;  // pausa aceleracao se > 48 MB na frente do player
             const long READ_AHEAD_LOW_BYTES = 24L << 20;   // retoma velocidade total abaixo de 24 MB
             const long HEAD_KEEP_BYTES = 8L << 20;         // preserva cabecalho (MP4/MKV)
             const long TAIL_KEEP_BYTES = 8L << 20;         // preserva moov/Cues no fim do arquivo
             const long BEHIND_KEEP_BYTES = 48L << 20;      // preserva 48 MB atras do player para seek curto
+
+            // Trackers publicos rapidos (UDP + HTTP/HTTPS) adicionados como reforco
+            // ao magnet para acelerar descoberta de peers TCP na Tizen 4/5.5.
+            static readonly string[] TRACKERS_REFORCO_TV = new[]
+            {
+                "udp://tracker.opentrackr.org:1337/announce",
+                "http://tracker.opentrackr.org:1337/announce",
+                "udp://open.stealth.si:80/announce",
+                "udp://tracker.torrent.eu.org:451/announce",
+                "udp://exodus.desync.com:6969/announce",
+                "udp://open.demonii.com:1337/announce",
+                "https://tracker.tamersunion.org:443/announce",
+                "http://tracker.bt4g.com:2095/announce",
+            };
+
+            static string EnriquecerMagnetComTrackers(string magnetUri)
+            {
+                if (string.IsNullOrWhiteSpace(magnetUri)) return magnetUri;
+                var sb = new StringBuilder(magnetUri, magnetUri.Length + 512);
+                foreach (string tr in TRACKERS_REFORCO_TV)
+                {
+                    string esc = Uri.EscapeDataString(tr);
+                    if (magnetUri.IndexOf(tr, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        magnetUri.IndexOf(esc, StringComparison.OrdinalIgnoreCase) >= 0)
+                        continue;
+                    sb.Append("&tr=").Append(esc);
+                }
+                return sb.ToString();
+            }
 
             readonly string cacheDir;
             readonly ulong maxUploadBps;
@@ -455,9 +484,9 @@ namespace NuvioTpk
                     CacheDirectory = cacheDir,
                     AllowPortForwarding = false,
                     AllowLocalPeerDiscovery = false,
-                    AutoSaveLoadDhtCache = false,
+                    AutoSaveLoadDhtCache = true,
                     AutoSaveLoadFastResume = false,
-                    AutoSaveLoadMagnetLinkMetadata = false,
+                    AutoSaveLoadMagnetLinkMetadata = true,
                     ListenPort = 0,
                     DhtPort = 0,
                     DiskCacheBytes = diskCache,
@@ -489,7 +518,9 @@ namespace NuvioTpk
                 rid = 0;
                 if (Volatile.Read(ref disposed) != 0) return -1;
                 if (string.IsNullOrWhiteSpace(magnetUri)) return -1;
-                if (!MagnetLink.TryParse(magnetUri, out MagnetLink link))
+                string enrichedUri = EnriquecerMagnetComTrackers(magnetUri);
+                if (!MagnetLink.TryParse(enrichedUri, out MagnetLink link) &&
+                    !MagnetLink.TryParse(magnetUri, out link))
                 {
                     Log("magnet invalido");
                     return -1;
