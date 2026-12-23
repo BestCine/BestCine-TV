@@ -9247,6 +9247,8 @@ static void *epCineBuscar(void *u) {
   pthread_setspecific(epPedidoKey, NULL);
   return NULL;
 }
+static int tmdbImdbResolver(const char *tipo, long tmdbId, char *outTt, size_t outCap);
+
 static int metaCatalogoResolver(const CatItem *orig, MetaFontes *mf, int indice) {
   char id[64];
   int origem = addonDaOrigem(orig->origem), i, n = addons_n(), extras = 0;
@@ -9310,6 +9312,16 @@ static int metaCatalogoResolver(const CatItem *orig, MetaFontes *mf, int indice)
   if (!mf->tt[0] && !ehImdb && armVale(orig, id) && (!mf->n || !metaCompleta(mf->corpo[0]))) {
     if (!armFeito) { armFeito = 1; arm_consultar(id, orig->tipo, &arm); }
     snprintf(mf->tt, sizeof mf->tt, "%s", arm.imdb);
+  }
+  // e) item vindo de catalogo TMDB ("tmdb:<id>"): resolve o IMDb via /external_ids
+  // antes de consultar o Cinemeta, para nao bater 404 com "tmdb:<id>" quando
+  // outro addon respondeu ficha parcial sem episodios.
+  if (!mf->tt[0] && !strncmp(id, "tmdb:", 5)) {
+    long tid = orig->tmdb > 0 ? orig->tmdb : strtol(id + 5, NULL, 10);
+    if (tid > 0 && tmdbImdbResolver(orig->tipo, tid, mf->tt, sizeof mf->tt)) {
+      printf("[desc] %s: tmdb:%ld -> %s (metaCatalogo external_ids)\n", orig->titulo, tid, mf->tt);
+      fflush(stdout);
+    }
   }
   // c) o Cinemeta completa o que faltar (ou e a base, se nenhum addon serviu).
   // "tmdb:" sem IMDb na ficha: o catalogo do Nuvio resolve o proprio id (#555).
@@ -9713,6 +9725,8 @@ static void *buscarEps(void *u) {
   if (viaCatalogo) {
     corpo = strdup(mf.corpo[0]);   // o resto do fio libera `corpo` como sempre
     ehFilme = mf.ehFilme;
+    if (mf.tt[0] && idbase_e_imdb(mf.tt))
+      snprintf(serie, sizeof serie, "%s", mf.tt);
   } else
   for (ti = 0; ti < nTipos; ti++) {
     char chave[96];
@@ -9779,9 +9793,13 @@ static void *buscarEps(void *u) {
   int aplicar = !viaCatalogo && (externo || (idiomaNaoIngles() && !tmdbTraduz));
   int epsDoAddon = 0;
   TempsPub tp = {0};
-  if (!ehFilme && viaCatalogo)
+  if (!ehFilme && viaCatalogo) {
     epsDoAddon = episodiosDoCatalogo(alvoItem, it->titulo, serie, &mf, &tp);
-  else if (!ehFilme) {
+    if (tp.n == 0 && tmdbIdOrig > 0 && !preCede(meuId)) {
+      tmdbFallbackEpisodios(alvoItem, &base, tmdbIdOrig,
+                            idbase_e_imdb(serie) ? serie : it->imdb, &tp);
+    }
+  } else if (!ehFilme) {
     int nCine = publicarEpisodiosPendentes(corpo, alvoItem, it->titulo, &tp);
     // Temporada e data de cada episodio para a reserva do still: quando o
     // TMDB divide a serie em outras temporadas (One Piece), e por elas que o
