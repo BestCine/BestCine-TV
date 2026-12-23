@@ -5495,7 +5495,7 @@ static void *montar(void *u) {
         memset(&d, 0, sizeof d);
         snprintf(d.chave, sizeof d.chave, "bestcine_builtin_cinemeta_series_top");
         snprintf(d.desativar, sizeof d.desativar, "https://v3-cinemeta.strem.io_series_top");
-        snprintf(d.titulo, sizeof d.titulo, "Séries Populares");
+        snprintf(d.titulo, sizeof d.titulo, "%s", "Séries Populares");
         snprintf(d.tipo, sizeof d.tipo, "series");
         snprintf(d.id, sizeof d.id, "top");
         snprintf(d.base, sizeof d.base, "https://v3-cinemeta.strem.io");
@@ -5517,11 +5517,11 @@ static void *montar(void *u) {
           memset(&d, 0, sizeof d);
           snprintf(d.chave, sizeof d.chave, "%s_movie_%s", BC_TMDB_CAT_ADDON, BC_TMDB_LANC_FILMES_ID);
           snprintf(d.desativar, sizeof d.desativar, "%s_movie_%s", BC_TMDB_CAT_BASE, BC_TMDB_LANC_FILMES_ID);
-          snprintf(d.titulo, sizeof d.titulo, "Filmes • Lançamentos");
+          snprintf(d.titulo, sizeof d.titulo, "%s", "Filmes • Lançamentos");
           snprintf(d.tipo, sizeof d.tipo, "movie");
           snprintf(d.id, sizeof d.id, "%s", BC_TMDB_LANC_FILMES_ID);
           snprintf(d.base, sizeof d.base, "%s", BC_TMDB_CAT_BASE);
-          snprintf(d.nomeAddon, sizeof d.nomeAddon, "BestCine Lançamentos");
+          snprintf(d.nomeAddon, sizeof d.nomeAddon, "%s", "BestCine Lançamentos");
           d.paginavel = 1;
           int pos = bcInsPos <= nDecl ? bcInsPos : nDecl;
           if (pos < nDecl) memmove(&decls[pos + 1], &decls[pos], sizeof(Decl) * (size_t)(nDecl - pos));
@@ -5534,11 +5534,11 @@ static void *montar(void *u) {
           memset(&d, 0, sizeof d);
           snprintf(d.chave, sizeof d.chave, "%s_series_%s", BC_TMDB_CAT_ADDON, BC_TMDB_LANC_SERIES_ID);
           snprintf(d.desativar, sizeof d.desativar, "%s_series_%s", BC_TMDB_CAT_BASE, BC_TMDB_LANC_SERIES_ID);
-          snprintf(d.titulo, sizeof d.titulo, "Séries • Lançamentos");
+          snprintf(d.titulo, sizeof d.titulo, "%s", "Séries • Lançamentos");
           snprintf(d.tipo, sizeof d.tipo, "series");
           snprintf(d.id, sizeof d.id, "%s", BC_TMDB_LANC_SERIES_ID);
           snprintf(d.base, sizeof d.base, "%s", BC_TMDB_CAT_BASE);
-          snprintf(d.nomeAddon, sizeof d.nomeAddon, "BestCine Lançamentos");
+          snprintf(d.nomeAddon, sizeof d.nomeAddon, "%s", "BestCine Lançamentos");
           d.paginavel = 1;
           int pos = bcInsPos <= nDecl ? bcInsPos : nDecl;
           if (pos < nDecl) memmove(&decls[pos + 1], &decls[pos], sizeof(Decl) * (size_t)(nDecl - pos));
@@ -5555,11 +5555,11 @@ static void *montar(void *u) {
           memset(&d, 0, sizeof d);
           snprintf(d.chave, sizeof d.chave, "%s_movie_%s", BC_TMDB_CAT_ADDON, BC_TMDB_MOMENTO_ID);
           snprintf(d.desativar, sizeof d.desativar, "%s_movie_%s", BC_TMDB_CAT_BASE, BC_TMDB_MOMENTO_ID);
-          snprintf(d.titulo, sizeof d.titulo, "Sessão do Momento • %s", perRotulo);
+          snprintf(d.titulo, sizeof d.titulo, "%s %s %s", "Sessão do Momento", "\xe2\x80\xa2", perRotulo);
           snprintf(d.tipo, sizeof d.tipo, "movie");
           snprintf(d.id, sizeof d.id, "%s", BC_TMDB_MOMENTO_ID);
           snprintf(d.base, sizeof d.base, "%s", BC_TMDB_CAT_BASE);
-          snprintf(d.nomeAddon, sizeof d.nomeAddon, "BestCine Dinâmico");
+          snprintf(d.nomeAddon, sizeof d.nomeAddon, "%s", "BestCine Dinâmico");
           d.paginavel = 1;
           int pos = bcInsPos <= nDecl ? bcInsPos : nDecl;
           if (pos < nDecl) memmove(&decls[pos + 1], &decls[pos], sizeof(Decl) * (size_t)(nDecl - pos));
@@ -5576,7 +5576,7 @@ static void *montar(void *u) {
           memset(&d, 0, sizeof d);
           snprintf(d.chave, sizeof d.chave, "%s_movie_%s", BC_TMDB_CAT_ADDON, BC_TMDB_SAZONAL_ID);
           snprintf(d.desativar, sizeof d.desativar, "%s_movie_%s", BC_TMDB_CAT_BASE, BC_TMDB_SAZONAL_ID);
-          snprintf(d.titulo, sizeof d.titulo, "%s • %s", sazTit, sazSub);
+          snprintf(d.titulo, sizeof d.titulo, "%s %s %s", sazTit, "\xe2\x80\xa2", sazSub);
           snprintf(d.tipo, sizeof d.tipo, "movie");
           snprintf(d.id, sizeof d.id, "%s", BC_TMDB_SAZONAL_ID);
           snprintf(d.base, sizeof d.base, "%s", BC_TMDB_CAT_BASE);
@@ -5607,7 +5607,7 @@ static void *montar(void *u) {
           snprintf(d.tipo, sizeof d.tipo, "%s", TEMPOS[i].tipo);
           snprintf(d.id, sizeof d.id, "%s", TEMPOS[i].id);
           snprintf(d.base, sizeof d.base, "%s", BC_TMDB_CAT_BASE);
-          snprintf(d.nomeAddon, sizeof d.nomeAddon, "BestCine Duração");
+          snprintf(d.nomeAddon, sizeof d.nomeAddon, "%s", "BestCine Duração");
           d.paginavel = 1;
           int pos = bcOptPos <= nDecl ? bcOptPos : nDecl;
           if (pos < nDecl) memmove(&decls[pos + 1], &decls[pos], sizeof(Decl) * (size_t)(nDecl - pos));
@@ -5627,7 +5627,7 @@ static void *montar(void *u) {
             memset(&d, 0, sizeof d);
             snprintf(d.chave, sizeof d.chave, "%s_movie_%s", BC_TMDB_CAT_ADDON, pr->slug);
             snprintf(d.desativar, sizeof d.desativar, "%s_movie_%s", BC_TMDB_CAT_BASE, pr->slug);
-            snprintf(d.titulo, sizeof d.titulo, "%s • Filmes", pr->nome);
+            snprintf(d.titulo, sizeof d.titulo, "%s %s %s", pr->nome, "\xe2\x80\xa2", "Filmes");
             snprintf(d.tipo, sizeof d.tipo, "movie");
             snprintf(d.id, sizeof d.id, "%s", pr->slug);
             snprintf(d.base, sizeof d.base, "%s", BC_TMDB_CAT_BASE);
@@ -5644,7 +5644,7 @@ static void *montar(void *u) {
             memset(&d, 0, sizeof d);
             snprintf(d.chave, sizeof d.chave, "%s_series_%s", BC_TMDB_CAT_ADDON, pr->slug);
             snprintf(d.desativar, sizeof d.desativar, "%s_series_%s", BC_TMDB_CAT_BASE, pr->slug);
-            snprintf(d.titulo, sizeof d.titulo, "%s • Séries", pr->nome);
+            snprintf(d.titulo, sizeof d.titulo, "%s %s %s", pr->nome, "\xe2\x80\xa2", "Séries");
             snprintf(d.tipo, sizeof d.tipo, "series");
             snprintf(d.id, sizeof d.id, "%s", pr->slug);
             snprintf(d.base, sizeof d.base, "%s", BC_TMDB_CAT_BASE);

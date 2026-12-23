@@ -5140,7 +5140,7 @@ static void desenhaHero(Uint32 agora, float saida) {
       // portugues numa home em ingles (C9, 22/09). Mesmo defeito que social.c
       // ja tinha corrigido no cartao.
       const char *acaoTr=p->socialAcao[0]?i18n(p->socialAcao):"";
-      if(nome&&acaoTr[0])snprintf(autoria,sizeof autoria,"%s  ·  %s",nome,acaoTr);
+      if(nome&&acaoTr[0])snprintf(autoria,sizeof autoria,"%s  %s  %s",nome,"\xc2\xb7",acaoTr);
       else if(nome)snprintf(autoria,sizeof autoria,"%s",nome);
       else snprintf(autoria,sizeof autoria,"%s",acaoTr);
       txt_desenhar_alpha(txt_linha_corta(TXT_HERO_META,autoria,210,210,221,255,homeTextoLargura(680)),x,146,a);
@@ -5213,7 +5213,7 @@ static void desenhaHero(Uint32 agora, float saida) {
         txt_bloco(TXT_TITULO1,folder->title,244,243,247,x,183,homeTextoLargura(860),72,a,2);
         if(details) {
           char caption[160];
-          snprintf(caption,sizeof caption,"%s  ·  %d %s",i18n(director?"Filmografia":"Seleção de cinema e séries"),folder->nSources,i18n(folder->nSources==1?"lista":"listas"));
+          snprintf(caption,sizeof caption,"%s  %s  %d %s",i18n(director?"Filmografia":"Seleção de cinema e séries"),"\xc2\xb7",folder->nSources,i18n(folder->nSources==1?"lista":"listas"));
           txt_desenhar_alpha(txt_linha_corta(TXT_HERO_META,caption,190,193,200,255,homeTextoLargura(860)),x,358,a);
           txt_desenhar_alpha(txt_linha(TXT_HERO_META,"OK para explorar",224,225,230,255),x,406,a);
         }
@@ -7140,7 +7140,7 @@ static void desenhaSelosNativosCard(const CatItem *cItem, int r, int c,
   if (nota > 0 && nota <= 100)
     snprintf(notaTxt, sizeof notaTxt, "%d.%d", nota / 10, nota % 10);
   if (gen && gen[0] && notaTxt[0]) {
-    snprintf(genOut, sizeof genOut, "%s · ", gen);
+    snprintf(genOut, sizeof genOut, "%s %s ", gen, "\xc2\xb7");
     TxtLinha tStar = txt_linha(TXT_MINI, "★ ", 255, 202, 40, 255);
     TxtLinha tNota = txt_linha(TXT_MINI, notaTxt, 255, 255, 255, 255);
     float maxGen = w - 16.0f - tStar.w - tNota.w;
@@ -9029,7 +9029,7 @@ void home_a11y(char *dst, size_t n) {
         snprintf(dst, n, "%s%s%s", p->titulo, p->meta[0] ? ", " : "", p->meta);
       }
     } else {
-      snprintf(dst, n, "Carregando catálogos");
+      snprintf(dst, n, "%s", "Carregando catálogos");
     }
     return;
   }

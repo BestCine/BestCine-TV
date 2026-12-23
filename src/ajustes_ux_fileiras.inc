@@ -130,7 +130,7 @@ static int ajFormaDeitada(int t) {
 // O "sub" da linha: "Cinemeta · Filmes", "Do app", "Coleção".
 static void ajSubFileira(int idx, char *b, size_t tam) {
   const char *addon = fil_linha_addon(idx), *cont = fil_linha_conteudo(idx);
-  if (addon[0] && cont && cont[0]) snprintf(b, tam, "%s · %s", addon, i18n(cont));
+  if (addon[0] && cont && cont[0]) snprintf(b, tam, "%s %s %s", addon, "\xc2\xb7", i18n(cont));
   else if (addon[0]) snprintf(b, tam, "%s", addon);
   else snprintf(b, tam, "%s", i18n(fil_origem_rotulo(fil_linha_origem(idx))));
 }
@@ -563,8 +563,8 @@ static void ajFilPainel(GfxRect pr, int n, int lim) {
     int it = fil_linha_itens(idx), tipo = fil_aceita_tipo(idx) ? fil_linha_tipo(idx) : FIL_TIPO_AUTO;
     int len = snprintf(k, sizeof k, "%s", fil_titulo(idx));
     if (filAba == 1) len = snprintf(k, sizeof k, "%s", i18n(fil_origem_rotulo(fil_linha_origem(idx))));
-    if (fil_linha_addon(idx)[0]) len += snprintf(k + len, sizeof k - len, " · %s", fil_linha_addon(idx));
-    if (cont && cont[0]) len += snprintf(k + len, sizeof k - len, " · %s", i18n(cont));
+    if (fil_linha_addon(idx)[0]) len += snprintf(k + len, sizeof k - len, " %s %s", "\xc2\xb7", fil_linha_addon(idx));
+    if (cont && cont[0]) len += snprintf(k + len, sizeof k - len, " %s %s", "\xc2\xb7", i18n(cont));
     if (it >= 0) snprintf(k + len, sizeof k - len, it == 1 ? i18n(" · %d título") : i18n(" · %d títulos"), it);
     ajKickerC(k, x, y, 1, w);
     y += 28;

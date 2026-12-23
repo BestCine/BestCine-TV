@@ -1726,8 +1726,9 @@ static void *rodar(void *u) {
         char msg[200];
         const char *plano = sessao_bc_plano();
         const char *nome = sessao_bc_nome();
-        snprintf(msg, sizeof msg, "BestCine conectado (%s • Plano %s)",
+        snprintf(msg, sizeof msg, "BestCine conectado (%s %s Plano %s)",
                  nome[0] ? nome : "Conta BestCine",
+                 "\xe2\x80\xa2",
                  plano[0] ? plano : "gratuito");
         resumoFixo(msg);
       }

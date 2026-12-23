@@ -933,6 +933,7 @@ int main(int argc, char **argv) {
   // mostram o efeito: todo /scrobble do Trakt levou HTTP 500 porque o JSON
   // saia com "progress":0,50. Nenhum texto do app depende do locale do C —
   // o idioma da interface e o i18n proprio —, entao o numerico e o do C.
+  if (!setlocale(LC_CTYPE, "C.UTF-8")) setlocale(LC_CTYPE, "en_US.UTF-8");
   setlocale(LC_NUMERIC, "C");
   // Sem a identidade do app, o SDL do webOS registra a surface como "(null)" e
   // o compositor NAO exibe a janela — o app roda a 60fps desenhando para
@@ -2392,7 +2393,8 @@ int main(int argc, char **argv) {
       { struct lconv *lc = localeconv();
         if (lc && lc->decimal_point && strcmp(lc->decimal_point, ".")) {
           printf("[locale] numerico trocado por fora (\"%s\"): de volta ao C\n", lc->decimal_point);
-          setlocale(LC_NUMERIC, "C");
+          if (!setlocale(LC_CTYPE, "C.UTF-8")) setlocale(LC_CTYPE, "en_US.UTF-8");
+  setlocale(LC_NUMERIC, "C");
         } }
       { double sMed, sPior; int sN = swapint_colher(&swapInt, &sMed, &sPior);
         if (sN > 0) printf("[swap] periodo=%.2fms med=%.2fms pior=%.1fms n=%d limite-jank=%.1fms\n",
