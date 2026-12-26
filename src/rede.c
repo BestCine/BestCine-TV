@@ -128,20 +128,27 @@ void rede_definir_dns(int modo) {
 #define NV_VERSAO "1.1.13"
 #endif
 
-// Envia X-BestCine-Client e assina com HMAC-SHA256 + timestamp (usando o secret
-// injetado em build-time) em /manifest.json, /catalog/, /bestcine-tv/ e /bestcine-vod/.
+static volatile int bcPerfilAtivo = 1;
+
+void rede_definir_perfil(int perfil) {
+  bcPerfilAtivo = (perfil >= 1 && perfil <= 6) ? perfil : 1;
+}
+
+// Envia X-BestCine-Client, X-BestCine-Profile e assina com HMAC-SHA256 + timestamp (usando o secret
+// injetado em build-time) em /manifest.json, /catalog/, /stream/, /bestcine-tv/ e /bestcine-vod/.
 static const char *const *bcAssinarCabecalhos(const char *url, const char *const *orig,
                                               const char *out[32],
-                                              char hClient[80], char hTs[48], char hSig[96]) {
+                                              char hClient[80], char hProfile[40],
+                                              char hTs[48], char hSig[96]) {
   const char *bcPos, *tokEnd, *pathEnd, *q;
   char tok[160], pathOnly[512], msg[768], sigHex[65];
   size_t tokLen, pathLen;
   int n = 0;
-  int ehRotaAssinada, ehRotaAddon;
+  int ehRotaAssinada, ehRotaAddon, perfilAtual;
   long long ts;
   if (!url) return orig;
   ehRotaAssinada = (strstr(url, "/bestcine-tv/") != NULL || strstr(url, "/bestcine-vod/") != NULL);
-  ehRotaAddon = (strstr(url, "/manifest.json") != NULL || strstr(url, "/catalog/") != NULL);
+  ehRotaAddon = (strstr(url, "/manifest.json") != NULL || strstr(url, "/catalog/") != NULL || strstr(url, "/stream/") != NULL);
   if (!ehRotaAssinada && !ehRotaAddon) return orig;
   bcPos = strstr(url, "/bc_");
   if (!bcPos) return orig;
@@ -159,10 +166,14 @@ static const char *const *bcAssinarCabecalhos(const char *url, const char *const
   pathOnly[pathLen] = 0;
   bc_relogio_registrar_url_bestcine(url, NV_BESTCINE_URL);
   if (orig) {
-    while (orig[n] && n < 27) { out[n] = orig[n]; n++; }
+    while (orig[n] && n < 26) { out[n] = orig[n]; n++; }
   }
   snprintf(hClient, 80, "X-BestCine-Client: BestCine-TV/%s", NV_VERSAO);
   out[n++] = hClient;
+  perfilAtual = bcPerfilAtivo;
+  if (perfilAtual < 1 || perfilAtual > 6) perfilAtual = 1;
+  snprintf(hProfile, 40, "X-BestCine-Profile: %d", perfilAtual);
+  out[n++] = hProfile;
   if (sizeof(NV_BESTCINE_CLIENT_SECRET) > 1 && NV_BESTCINE_CLIENT_SECRET[0]) {
     ts = (long long)time(NULL) + bc_relogio_offset_s();
     snprintf(msg, sizeof msg, "%s|%s|%lld", tok, pathOnly, ts);
@@ -892,8 +903,8 @@ char *rede_baixar_etag(const char *url, int segundos, const char *const *cab,
 }
 
 char *rede_baixar(const char *url, int segundos) {
-  const char *bcOut[32]; char hC[80], hT[48], hS[96];
-  const char *const *c = bcAssinarCabecalhos(url, NULL, bcOut, hC, hT, hS);
+  const char *bcOut[32]; char hC[80], hP[40], hT[48], hS[96];
+  const char *const *c = bcAssinarCabecalhos(url, NULL, bcOut, hC, hP, hT, hS);
   return pedir("GET", url, segundos, c, NULL, NULL, NULL, NULL);
 }
 
@@ -902,8 +913,8 @@ char *rede_baixar_bin(const char *url, int segundos, long *tam) {
 }
 
 char *rede_baixar_com(const char *url, int segundos, const char *const *cab) {
-  const char *bcOut[32]; char hC[80], hT[48], hS[96];
-  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hT, hS);
+  const char *bcOut[32]; char hC[80], hP[40], hT[48], hS[96];
+  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hP, hT, hS);
   return pedir("GET", url, segundos, c, NULL, NULL, NULL, NULL);
 }
 
@@ -937,8 +948,8 @@ char *rede_postar_bin(const char *url, int segundos, const char *corpo, long *ta
 
 char *rede_baixar_st(const char *url, int segundos, const char *const *cab,
                      int *status) {
-  const char *bcOut[32]; char hC[80], hT[48], hS[96];
-  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hT, hS);
+  const char *bcOut[32]; char hC[80], hP[40], hT[48], hS[96];
+  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hP, hT, hS);
   return pedir("GET", url, segundos, c, NULL, NULL, NULL, status);
 }
 char *rede_baixar_st_retry(const char *url, int segundos, const char *const *cab,
@@ -2885,8 +2896,8 @@ static char *trechoUmaVez(const char *url, int segundos, long long ini, long lon
 
 static char *bcExecutarGetStUmaVez(const char *url, int segundos, const char *const *cab,
                                     long *tam, int *stOut, int tentarAndroid) {
-  const char *bcOut[32]; char hC[80], hT[48], hS[96];
-  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hT, hS);
+  const char *bcOut[32]; char hC[80], hP[40], hT[48], hS[96];
+  const char *const *c = bcAssinarCabecalhos(url, cab, bcOut, hC, hP, hT, hS);
 #ifdef NV_ANDROID
   if (tentarAndroid) {
     char *r;

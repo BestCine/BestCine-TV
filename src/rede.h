@@ -515,4 +515,7 @@ int rede_tls_tentar_enviar(RedeTls *t, const void *buf, size_t n, size_t *foi);
 int rede_tls_receber(RedeTls *t, void *buf, size_t n, int esperaMs);
 void rede_tls_fechar(RedeTls *t);
 
+// Define o perfil ativo (1..6) para envio no cabecalho X-BestCine-Profile nas rotas /bc_.
+void rede_definir_perfil(int perfil);
+
 #endif

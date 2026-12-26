@@ -3851,6 +3851,7 @@ static void trocarSalvosDePerfil(void) {
   for (i = 0; antes && i < n; i++)
     snprintf(antes[i], sizeof antes[i], "%s", salvos_item(i)->id);
   salvos_perfil(perfis_ativo());
+  rede_definir_perfil(perfis_ativo());
   for (i = 0; antes && i < n; i++)
     if (!salvos_tem(antes[i])) cat_definir_na_lista_imdb(antes[i], 0);
   free(antes);
@@ -4026,6 +4027,7 @@ int app_iniciar(const char *dirArte) {
   // abrem certos no primeiro quadro. Ler depois faria a lista local piscar.
   // A LISTA E DO PERFIL (salvos-p<N>.txt); perfis_carregar_ativo ja rodou.
   salvos_perfil(perfis_ativo());
+  rede_definir_perfil(perfis_ativo());
   arranque_etapa("app_iniciar/salvos_iniciar");
   salvos_iniciar();
   // O JORNAL DA CONTA (contapend.h): todo "+"/tirar vira entrada por perfil, e
