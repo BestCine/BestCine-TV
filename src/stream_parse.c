@@ -1075,6 +1075,9 @@ int stream_extrair(const char *json, const char *provedor, Stream **saida) {
       const char *hint = bh ? valorRaiz(bh, fim, "notWebReady") : NULL;
       s.notWebReady = hint && fim - hint >= 4 && !memcmp(hint, "true", 4) &&
         (hint + 4 == fim || hint[4] == ',' || hint[4] == '}' || isspace((unsigned char)hint[4]));
+      const char *sc = bh ? valorRaiz(bh, fim, "singleConnection") : NULL;
+      s.singleConnection = sc && fim - sc >= 4 && !memcmp(sc, "true", 4) &&
+        (sc + 4 == fim || sc[4] == ',' || sc[4] == '}' || isspace((unsigned char)sc[4]));
     }
     s.fileIdx = -1;
     // Torrent puro: sem url, com infoHash (no topo ou dentro de clientResolve,

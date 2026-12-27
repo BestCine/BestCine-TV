@@ -8,6 +8,7 @@ const CatItem *cat_item(int i) { (void)i; static CatItem c = {.imdb = "tt613", .
 const char *video_erro_texto(void) { return "2004 player error:-1"; }
 void stream_definir_atual(int i) { assert(i == 0); }
 void video_definir_cabecalhos(const char *s) { assert(!strcmp(s, "Authorization: renewed")); }
+void video_definir_conexao_unica(int s) { (void)s; }
 const PartesLista *partes_sessao_lista(void) { return NULL; }
 AddonsConsulta *addons_consulta_capturar(void) { return (AddonsConsulta *)1; }
 int addons_consulta_atual(const AddonsConsulta *c) { return c != NULL; }

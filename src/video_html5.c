@@ -1175,6 +1175,8 @@ void video_encerrar(void) {
 // texto de erro alem do MediaError que ja vai para o log: respostas neutras.
 void video_escala_definir(int sw, int sh) { (void)sw; (void)sh; }
 void video_definir_reconexao(int sim) { (void)sim; }
+void video_definir_conexao_unica(int sim) { (void)sim; }
+int  video_conexao_unica_atual(void) { return 0; }
 int  video_reconectando(void) { return 0; }
 int  video_conflito_recurso(void) { return 0; }
 int  video_decoder_anunciou(void) { return 1; }

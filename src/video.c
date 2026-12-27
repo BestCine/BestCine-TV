@@ -398,6 +398,8 @@ void video_legenda_externa(const char *u) { (void)u; }
 void video_legenda_estilo(const VideoLegendaEstilo *e) { (void)e; }
 void video_definir_mp4(int m) { (void)m; }
 void video_definir_reconexao(int sim) { (void)sim; }
+void video_definir_conexao_unica(int sim) { (void)sim; }
+int  video_conexao_unica_atual(void) { return 0; }
 int  video_recarregar(void) { return 0; }
 int  video_reconectando(void) { return SIM.reconectando; }
 // No Mac quem toca e o pipeline do sistema por outro caminho; os cabecalhos do
@@ -669,6 +671,7 @@ static int dtsLiberadoNestaTv(void);
 // principal, como o `recuperando`.
 static NvReconexao recon;
 static int reconProxima, reconPermitida, reconIniciou;
+static int conexaoUnicaProxima, conexaoUnicaAtual;
 static volatile int reconErroPend, reconErroRede;
 // Escolhas da pessoa no instante da queda. Guardadas a parte porque cada
 // tentativa passa por tocarInterno, que zera audioAtual/legAtual/legUrlAtual:
@@ -2350,6 +2353,8 @@ static int recarregarMesmaFonte(double alvo, int aud, int leg, const char *legUr
 }
 
 void video_definir_reconexao(int sim) { reconProxima = sim ? 1 : 0; }
+void video_definir_conexao_unica(int sim) { conexaoUnicaProxima = sim ? 1 : 0; }
+int  video_conexao_unica_atual(void) { return conexaoUnicaAtual; }
 int video_recarregar(void) {
   double alvo = posNativa;
   int pausado = pausaPedida;
@@ -2387,6 +2392,7 @@ int video_tocar(const char *url) {
   modoLoad = video_modo_live_consumir();
   nv_recon_zerar(&recon);
   reconPermitida = reconProxima; reconProxima = 0;
+  conexaoUnicaAtual = conexaoUnicaProxima; conexaoUnicaProxima = 0;
   reconIniciou = 0; reconErroPend = 0; fonteTocou = 0;
   reconAudio = reconLeg = -1; reconLegUrl[0] = 0;
   falhou = 0; terminou = 0; audioNaoSup = 0;

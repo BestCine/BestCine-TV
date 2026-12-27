@@ -127,6 +127,7 @@ typedef struct Stream {
   int  naoVideo;
   int  tsContinuo;     // Confirmed by the bounded live-source probe.
   int  notWebReady;     // behaviorHints: sem URL direta, so oferecer com P2P ativo
+  int  singleConnection; // behaviorHints: exigir conexao unica (evita 4 Ranges paralelos e sondas simultaneas)
   // PACOTE DE SELOS ATIVO (selospacote.h): os filtros que casaram com esta
   // fonte, calculados UMA vez (quando a lista chega, ou quando o pacote muda;
   // `selosPacoteVer` != selospacote_versao() manda recalcular), nunca no

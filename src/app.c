@@ -1319,6 +1319,7 @@ static const char *urlCanal(const Stream *s, char *buf, size_t n) {
   if (!s) return "";
   // Toda troca de fonte do guia passa aqui, inclusive a do watchdog.
   video_definir_cabecalhos(s->cabecalhos);
+  video_definir_conexao_unica(s->singleConnection);
   int salvoProxy = guia_proxy_do_canal(id, -1);
   int usarProxy = salvoProxy < 0 ? ajustes_livetv_proxy() : salvoProxy;
 #ifdef NV_TPK
@@ -1393,6 +1394,7 @@ static int retentarCanal(void) {
     if (strlen(mesma->url) + strlen(PROXYTS_PREFIXO) >= sizeof url) return 0;
     canalDiretoTentado = canalViaProxy = 1;
     video_definir_cabecalhos(mesma->cabecalhos);
+    video_definir_conexao_unica(mesma->singleConnection);
     proxyts_definir_cabecalhos(mesma->cabecalhos);
     snprintf(url, sizeof url, "%s%s", PROXYTS_PREFIXO, mesma->url);
     canalFonteDesde = SDL_GetTicks();
@@ -1430,6 +1432,7 @@ static int tocarFonteGuardada(void) {
   voltaFonte = s;
   video_definir_dv(s.dolbyVision);
   video_definir_cabecalhos(s.cabecalhos);
+  video_definir_conexao_unica(s.singleConnection);
   video_definir_mp4(stream_e_mp4(&s));
   definirFonteVOD(s.url);
   printf("[t] CW local source opened in %u ms; verification async\n",
@@ -1832,6 +1835,7 @@ static void processarFonteJob(void) {
         const Stream *s = stream_item(resultado);
         stream_definir_atual(resultado);
         video_definir_cabecalhos(s->cabecalhos);
+        video_definir_conexao_unica(s->singleConnection);
         player_definir_retomada_fonte(vodRenovarPos);
         definirFonteVOD(s->url);
         vodRenovou = 1;
@@ -2656,6 +2660,7 @@ static void abrirAntecipada(int i) {
   stream_definir_atual(i);
   video_definir_dv(s->dolbyVision);
   video_definir_cabecalhos(s->cabecalhos);
+  video_definir_conexao_unica(s->singleConnection);
   video_definir_mp4(stream_e_mp4(s));
   definirFonteVOD(s->url);
   fonteVODAutomatica = 1;
@@ -2834,6 +2839,7 @@ static void parteTocar(const char *url, double pos) {
   if (pos > 1.0) player_definir_retomada_fonte(pos);
   snprintf(parteUrl, sizeof parteUrl, "%s", url);
   video_definir_cabecalhos("");
+  video_definir_conexao_unica(0);
   video_definir_mp4(parteMp4);
   definirFonteVOD(url);
 #ifdef NV_TPK
@@ -3452,6 +3458,7 @@ static void abrirFonteManualDireta(const Stream *s) {
   limparFonteVOD();
   video_definir_dv(s->dolbyVision);
   video_definir_cabecalhos(s->cabecalhos);
+  video_definir_conexao_unica(s->singleConnection);
   video_definir_mp4(stream_e_mp4(s));
   definirFonteVOD(s->url);
   fonteManualDesde = SDL_GetTicks();
@@ -6419,6 +6426,7 @@ void app_atualizar(float dt, Uint32 agora) {
     // descreve ao tv.display. Sem isto o C9 exibe tudo mapeado em SDR.
     if (s) video_definir_dv(s->dolbyVision);
     if (s) video_definir_cabecalhos(s->cabecalhos);
+    if (s) video_definir_conexao_unica(s->singleConnection);
     // Anuncia o CONTENTOR pelo mesmo caminho: e o que dispensa a sonda de
     // Matroska num arquivo que nunca teria um cabecalho desses.
     if (s) video_definir_mp4(stream_e_mp4(s));
@@ -6848,6 +6856,7 @@ void app_atualizar(float dt, Uint32 agora) {
     }
     if (s) video_definir_dv(s->dolbyVision);
     if (s) video_definir_cabecalhos(s->cabecalhos);
+    if (s) video_definir_conexao_unica(s->singleConnection);
     if (s) {
       aguardandoFonte=0;
       limparFonteVOD();

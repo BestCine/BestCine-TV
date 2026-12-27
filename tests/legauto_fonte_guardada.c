@@ -35,6 +35,7 @@ const Stream *stream_item(int i) { return i == 0 ? &normal : NULL; }
 int stream_e_mp4(const Stream *s) { (void)s; return 0; }
 void video_definir_dv(int dv) { (void)dv; }
 void video_definir_cabecalhos(const char *c) { (void)c; }
+void video_definir_conexao_unica(int s) { (void)s; }
 void video_definir_mp4(int mp4) { (void)mp4; }
 void player_definir_fonte(const char *u) { snprintf(urlAberta, sizeof urlAberta, "%s", u); }
 void player_definir_tentativa(int n, int max) { (void)n; (void)max; }

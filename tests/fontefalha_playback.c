@@ -109,6 +109,7 @@ int stream_vod_renovada_aplicar(int i, unsigned g, const Stream *s, uint64_t ses
   (void)i; (void)g; (void)s; (void)sessao; return 0;
 }
 void video_definir_cabecalhos(const char *s) { (void)s; }
+void video_definir_conexao_unica(int s) { (void)s; }
 const CatItem *cat_item(int i) { (void)i; return NULL; }
 #endif
 int cat_id_stream(int i, int t, int e, char *url, unsigned n) {

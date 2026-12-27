@@ -167,6 +167,11 @@ void video_definir_mp4(int ehMp4);
 // (video_tocar consome). Quem nao pede — trailer, canal ao vivo, que tem o
 // watchdog proprio em app.c — segue caindo em video_falhou na hora.
 void video_definir_reconexao(int sim);
+// CONEXAO UNICA solicitada pelo addon (behaviorHints.singleConnection): evita
+// download paralelo multi-Range (Android) e sondas simultaneas (capmkv,
+// seekprobe, legsync, preparo) em servidores Xtream/proxy de sessao unica.
+void video_definir_conexao_unica(int sim);
+int  video_conexao_unica_atual(void);
 // Reabre somente a fonte VOD corrente, sem resolver outra URL nem reiniciar
 // o limite de reconexao. Preserva o ponto informado pelo backend, faixas,
 // velocidade e pausa. 1 = pedido aceito; 0 = indisponivel neste estado/alvo.

@@ -394,6 +394,7 @@ static pthread_mutex_t travaRetomada = PTHREAD_MUTEX_INITIALIZER;
 // decisao e o recarregar sao do video_bombear.
 static NvReconexao recon;
 static int reconProxima, reconPermitida, reconIniciou;
+static int conexaoUnicaProxima, conexaoUnicaAtual;
 static volatile int reconErroPend, reconErroCod, reconErroVideo;
 static int reconAudio = -1, reconLeg = -1;
 static volatile int reconFaixasPend;
@@ -911,8 +912,12 @@ static int abrirSessao(int inicioMs, int fracao) {
 int video_tocar_retomada(const char *u, double segundos, double pct) {
   static int limitedEnviado;
   int limited = xtream_url_limitada(u);
-  if (mLimitedConnections && limited != limitedEnviado) {
-    kInt(mLimitedConnections, limited); limitedEnviado = limited;
+  int unica = !limited && conexaoUnicaProxima;
+  conexaoUnicaAtual = limited || unica;
+  conexaoUnicaProxima = 0;
+  int modoConex = limited ? 1 : (unica ? 2 : 0);
+  if (mLimitedConnections && modoConex != limitedEnviado) {
+    kInt(mLimitedConnections, modoConex); limitedEnviado = modoConex;
   }
   if (limited && !mLimitedConnections) return 0; // Older shells cannot enforce this policy.
   int inicioMs = isfinite(segundos) && segundos > 0.0 && segundos <= INT_MAX / 1000.0
@@ -921,7 +926,7 @@ int video_tocar_retomada(const char *u, double segundos, double pct) {
   int fracao = !inicioMs && isfinite(pct) && pct > 0.0 && pct < 100.0
     ? (int)(pct * 100.0 + 0.5) : 0;
   snprintf(urlAtual, sizeof urlAtual, "%s", u ? u : "");
-  if (limited) capmkv_zerar(); else capmkv_iniciar(urlAtual);
+  if (limited || unica) capmkv_zerar(); else capmkv_iniciar(urlAtual);
   nv_recon_zerar(&recon);
   reconPermitida = reconProxima; reconProxima = 0;
   reconIniciou = 0; reconErroPend = 0;
@@ -956,6 +961,8 @@ void cacheboost_backend_ganho(int pct) {
 int video_tocar(const char *u) { return video_tocar_posicao(u, 0.0); }
 
 void video_definir_reconexao(int sim) { reconProxima = sim ? 1 : 0; }
+void video_definir_conexao_unica(int sim) { conexaoUnicaProxima = sim ? 1 : 0; }
+int  video_conexao_unica_atual(void) { return conexaoUnicaAtual; }
 int video_recarregar(void) {
   int alvo = posNativoMs, pausado = pausaPedida;
   if (!ativo || !prontoLoad || !urlAtual[0] || falhou || terminou ||

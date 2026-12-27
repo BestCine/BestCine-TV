@@ -15,6 +15,7 @@ int proxyts_candidata(const char *url, int mp4) {
 }
 void proxyts_definir_cabecalhos(const char *c) { (void)c; }
 void video_definir_cabecalhos(const char *c) { (void)c; }
+void video_definir_conexao_unica(int s) { (void)s; }
 double video_buffer_fim(void) { return buffer; }
 int video_decoder_anunciou(void) { return decoder; }
 int nv_webos_major(void) { return webos; }

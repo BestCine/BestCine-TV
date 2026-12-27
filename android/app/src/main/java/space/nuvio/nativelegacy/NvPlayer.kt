@@ -130,7 +130,12 @@ object NvPlayer {
     private var geracaoNative = 0
     @Volatile private var limitedNext = false
     private var limitedSession = false
-    @JvmStatic fun limitedConnections(on: Int) { limitedNext = on != 0 }
+    @Volatile private var singleConnNext = false
+    private var singleConnSession = false
+    @JvmStatic fun limitedConnections(on: Int) {
+        limitedNext = on == 1
+        singleConnNext = on == 2
+    }
     private var urlAtual = ""
     private var cabAtual = ""
     private var abriuEm = 0L
@@ -729,7 +734,7 @@ object NvPlayer {
 
     private fun enfileirarPreparo(url: String, cabecalhos: String, inicioMs: Int, fracao: Int,
                                  token: Int, buffer: Int, cacheMb: Int, proximo: Boolean, idiomaAudio: String, kbps: Int) {
-        if (token <= 0 || url.isEmpty() || limitedNext) return
+        if (token <= 0 || url.isEmpty() || limitedNext || singleConnNext) return
         val pedido = synchronized(travaPreparo) {
             val n = pedidosPreparo.incrementAndGet()
             consultaPreparo = ConsultaPreparo(token, 1)
@@ -1294,6 +1299,7 @@ object NvPlayer {
             }
             http.setDefaultRequestProperties(props)
             val limited = !preparando && limitedNext
+            val singleConn = !preparando && singleConnNext
             // Check only once per player. HLS segments share the same connection gate.
             val checked = java.util.concurrent.atomic.AtomicBoolean()
             val serialHttp: DataSource.Factory = if (limited) LimitedDataSource.Factory(http, { r.carga.cancelada }) {
@@ -1302,7 +1308,7 @@ object NvPlayer {
             val baixa = url.lowercase()
             val adaptativo = forcarHls || baixa.contains(".m3u8") || baixa.contains("m3u8?") || baixa.contains(".mpd")
             // Cache off or not applicable for a VOD: whatever was kept is stale.
-            if (pedidoCache <= 0 || limited) { r.cacheEstado = CacheSessao.DESLIGADO; if (titulo.isNotEmpty()) CacheMidia.descartar("setting off") }
+            if (pedidoCache <= 0 || limited || singleConn) { r.cacheEstado = CacheSessao.DESLIGADO; if (titulo.isNotEmpty()) CacheMidia.descartar("setting off") }
             else if (adaptativo || !ParaleloDataSource.serve(Uri.parse(url))) {
                 r.cacheEstado = CacheSessao.NAO_SE_APLICA
                 if (titulo.isNotEmpty()) CacheMidia.descartar("not progressive")
@@ -1324,8 +1330,11 @@ object NvPlayer {
                 r.cache = c; r.cacheEstado = estado
             }
             r.rede = { token ->
-                val rede: DataSource.Factory = if (limited) serialHttp
-                    else ParaleloDataSource.Factory(ua, props, http, medidor, token)
+                val rede: DataSource.Factory = when {
+                    limited -> serialHttp
+                    singleConn -> http
+                    else -> ParaleloDataSource.Factory(ua, props, http, medidor, token)
+                }
                 r.cache?.fabrica(rede) ?: rede
             }
             val origemPreparo = r.cache?.fabrica(serialHttp) ?: serialHttp
@@ -1415,9 +1424,9 @@ object NvPlayer {
         }
         // MStar/Amlogic: o overlay e o decoder antigos precisam sair antes do novo.
         // Poll no Handler deixa Back/parar funcionar enquanto o release corre em fundo.
-        if (limitedNext || limitedSession || preparada?.proximo == true || (semRecriar && preparada == null)) {
+        if (limitedNext || limitedSession || singleConnNext || singleConnSession || preparada?.proximo == true || (semRecriar && preparada == null)) {
             val ms = SystemClock.elapsedRealtime() - espera
-            if (liberacoesEmCurso.get() > 0 && (limitedNext || limitedSession || ms < 3000)) {
+            if (liberacoesEmCurso.get() > 0 && (limitedNext || limitedSession || singleConnNext || singleConnSession || ms < 3000)) {
                 principal.postDelayed({
                     abrirMain(url, cabecalhos, reabrindo, inicioMs, geracao, pedido, fracao, espera, preparada, forcarHls)
                 }, 25)
@@ -1426,6 +1435,7 @@ object NvPlayer {
             Log.i(TAG, "[player] esperou o release anterior $ms ms (pendentes=${liberacoesEmCurso.get()})")
         }
         limitedSession = limitedNext
+        singleConnSession = singleConnNext
         novaSuperficie(act)
         mostrarQuadro(url, tituloPedido)
         pedidoAtivo = pedido

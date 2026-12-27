@@ -53,10 +53,14 @@ class DestinosAddon(private val agora: () -> Long = { android.os.SystemClock.ela
     private var original: String? = null
     private var destino: URL? = null
     private var tamanho = -1L
+    private var unica = false
     private var desde = 0L
 
     @Synchronized fun buscar(orig: String): URL? =
         if (orig == original && agora() - desde < VALIDADE_MS) destino else null
+
+    @Synchronized fun ehUnica(orig: String): Boolean =
+        orig == original && agora() - desde < VALIDADE_MS && unica
 
     // Tamanho do arquivo que o destino guardado serviu (-1 = desconhecido).
     // Uma resposta "OK" do destino com OUTRO tamanho nao e este arquivo: um
@@ -64,15 +68,15 @@ class DestinosAddon(private val agora: () -> Long = { android.os.SystemClock.ela
     @Synchronized fun tamanhoDe(orig: String): Long = if (orig == original) tamanho else -1L
 
     // So guarda um redirecionamento de verdade (host diferente).
-    @Synchronized fun lembrar(orig: String, fim: URL, total: Long = -1L) {
+    @Synchronized fun lembrar(orig: String, fim: URL, total: Long = -1L, conexaoUnica: Boolean = false) {
         val o = try { URL(orig) } catch (_: java.net.MalformedURLException) { return }
         if (fim.host.isNullOrEmpty() || fim.host.equals(o.host, true)) return
-        if (orig == original && fim == destino && (total <= 0 || total == tamanho)) return
-        original = orig; destino = fim; tamanho = if (total > 0) total else -1L; desde = agora()
+        if (orig == original && fim == destino && (total <= 0 || total == tamanho) && unica == conexaoUnica) return
+        original = orig; destino = fim; tamanho = if (total > 0) total else -1L; unica = conexaoUnica; desde = agora()
     }
 
     @Synchronized fun esquecer(orig: String) {
-        if (orig == original) { original = null; destino = null }
+        if (orig == original) { original = null; destino = null; unica = false }
     }
 }
 
@@ -146,6 +150,28 @@ class ParaleloDataSource(
                 p.endsWith(".m4s") || p.endsWith(".aac") || p.endsWith(".vtt") ||
                 p.endsWith(".srt") || p.contains("/manifest"))
         }
+
+        // URLs padrao de paineis Xtream/IPTV exigem conexao unica para evitar
+        // corte de sessao simultanea ou corrupcao em servidores PHP/Range.
+        internal fun ehUrlConexaoUnica(u: URL): Boolean {
+            val p = (u.path ?: "").lowercase()
+            if (p.contains("/movie/") || p.contains("/series/") || p.contains("/live/")) return true
+            val q = (u.query ?: "").lowercase()
+            return q.contains("username=") && q.contains("password=")
+        }
+
+        // Cabecalho explicito de conexao unica (enviado no redirect ou na resposta final).
+        internal fun ehCabecalhoConexaoUnica(c: HttpURLConnection): Boolean {
+            val v = (c.getHeaderField("X-Stream-Single-Connection") ?: "").trim()
+            return v == "1" || v.equals("true", ignoreCase = true)
+        }
+
+        // Servidores com Accept-Ranges fora do padrao RFC (ex: "0-1651110491" ou "none")
+        // nao suportam fatiamento paralelo em multiplas conexoes Range.
+        internal fun ehAcceptRangesInvalido(c: HttpURLConnection): Boolean {
+            val ar = (c.getHeaderField("Accept-Ranges") ?: "").trim()
+            return ar.isNotEmpty() && !ar.contains("bytes", ignoreCase = true)
+        }
     }
 
     class Factory(private val ua: String?, private val props: Map<String, String>,
@@ -199,6 +225,7 @@ class ParaleloDataSource(
     private var unicaCon: HttpURLConnection? = null
     private var unicaIn: InputStream? = null
     private var unicaOrigem: String? = null
+    private var conexaoUnicaDetectada = false
     private var aberto = false
     @Volatile private var fechado = false
     // Future.cancel(true) nao interrompe connect/read de HttpURLConnection em
@@ -256,6 +283,7 @@ class ParaleloDataSource(
     private fun conectar(u0: URL, ini: Long, ultimo: Long): HttpURLConnection {
         var u = u0
         repeat(10) {
+            if (ehUrlConexaoUnica(u)) conexaoUnicaDetectada = true
             val t0 = android.os.SystemClock.elapsedRealtime()
             val c = conectar1(u, ini, ultimo)
             val code = try { c.responseCode } catch (e: IOException) {
@@ -264,6 +292,7 @@ class ParaleloDataSource(
             }
             if (fechado) { desconectar(c); throw cancelado() }
             Estat.primeiroByteMs = (android.os.SystemClock.elapsedRealtime() - t0).toInt()
+            if (ehCabecalhoConexaoUnica(c)) conexaoUnicaDetectada = true
             if (code in 300..399 && code != 304) {
                 val loc = c.getHeaderField("Location")
                 desconectar(c)
@@ -271,6 +300,7 @@ class ParaleloDataSource(
                 u = URL(u, loc)
                 return@repeat
             }
+            if (ehUrlConexaoUnica(c.url) || ehAcceptRangesInvalido(c)) conexaoUnicaDetectada = true
             Estat.hostDe(c.url)
             return c
         }
@@ -305,6 +335,8 @@ class ParaleloDataSource(
         val chave = original.toString()
         val guardado = destinos?.buscar(chave)
         if (guardado != null) {
+            val eraUnica = destinos?.ehUnica(chave) == true
+            if (eraUnica) conexaoUnicaDetectada = true
             try {
                 val c = conectar(guardado, ini, ultimo)
                 val esperado = destinos?.tamanhoDe(chave) ?: -1L
@@ -322,9 +354,10 @@ class ParaleloDataSource(
                 Log.i(TAG, "destino guardado falhou (${e.javaClass.simpleName}); de volta a ${original.host}")
             }
             destinos?.esquecer(chave)
+            conexaoUnicaDetectada = false
         }
         val c = conectarComRetry(original, ini, ultimo, 0L)
-        if (c.responseCode in 200..299) destinos?.lembrar(chave, c.url, totalDe(c))
+        if (c.responseCode in 200..299) destinos?.lembrar(chave, c.url, totalDe(c), conexaoUnicaDetectada)
         return c
     }
 
@@ -349,6 +382,7 @@ class ParaleloDataSource(
 
     private fun abrir(dataSpec: DataSpec): Long {
         fechado = false
+        conexaoUnicaDetectada = false
         uri = dataSpec.uri
         transferInitializing(dataSpec)
         Log.i(TAG, "abrindo ${dataSpec.uri.host} a partir de ${dataSpec.position}")
@@ -361,15 +395,23 @@ class ParaleloDataSource(
             transferStarted(dataSpec)
             return 0L
         }
+        val chaveOrig = dataSpec.uri.toString()
+        val jaEhUnica = destinos?.ehUnica(chaveOrig) == true
+        if (jaEhUnica) conexaoUnicaDetectada = true
         // A sonda cabe no que foi pedido, mas nunca passa de PRIMEIRO: um
         // buraco do cache maior que a janela (seek para tras sobre regiao
         // sem cache) entraria inteiro num ByteArray so, na thread de quem
-        // chamou, antes do pool existir.
-        val primeiroUltimo = pos + (if (pedido != C.LENGTH_UNSET.toLong()) minOf(pedido, PRIMEIRO.toLong()) else PRIMEIRO.toLong()) - 1
+        // chamou, antes do pool existir. Quando ja sabemos que o destino e de
+        // conexao unica, abre continuo (bytes=pos-) sem fatiar em PRIMEIRO.
+        val primeiroUltimo = if (jaEhUnica) {
+            if (pedido != C.LENGTH_UNSET.toLong()) pos + pedido - 1 else -1L
+        } else {
+            pos + (if (pedido != C.LENGTH_UNSET.toLong()) minOf(pedido, PRIMEIRO.toLong()) else PRIMEIRO.toLong()) - 1
+        }
         // Primeiro pedaco pela URL original: segue os redirecionamentos do debrid
         // uma vez so; os pedacos seguintes vao direto ao endereco final. Uma
         // abertura seguinte da mesma sessao ja comeca no destino (DestinosAddon).
-        val c = abrirSonda(URL(dataSpec.uri.toString()), pos, primeiroUltimo)
+        val c = abrirSonda(URL(chaveOrig), pos, primeiroUltimo)
         val code = c.responseCode
         if (code == 206) {
             val cr = c.getHeaderField("Content-Range") ?: ""
@@ -384,7 +426,7 @@ class ParaleloDataSource(
             total > 0 -> total - pos
             else -> C.LENGTH_UNSET.toLong()
         }
-        val paralelo = code == 206 && total > 0 && janela > pedaco.toLong() * 2
+        val paralelo = !conexaoUnicaDetectada && code == 206 && total > 0 && janela > pedaco.toLong() * 2
         // FIM DO ARQUIVO: o indice do MKV (Cues) e o moov do MP4 ficam nos
         // ultimos MB, e o Media3 vai ate la ANTES do primeiro quadro. Pela
         // conexao unica, os 4 MB finais de um remux de 50 GB levaram 24 s no
@@ -393,15 +435,14 @@ class ParaleloDataSource(
         // janela que vai ate o fim e tem mais de dois pedacos minimos vai pelo
         // pool: a sonda fica com a sua parte e o resto se divide entre as
         // outras conexoes, todas ao mesmo tempo.
-        val cauda = !paralelo && code == 206 && total > 0 &&
+        val cauda = !conexaoUnicaDetectada && !paralelo && code == 206 && total > 0 &&
             janela > PEDACO_CAUDA_MIN.toLong() * 2 && pos + janela >= total
         if (!paralelo && !cauda) {
-            Log.i(TAG, "conexao unica: HTTP $code, total=$total, pos=$pos (${dataSpec.uri.host})")
-            // Sem Range (ou pequeno demais para valer a pena): conexao unica.
+            Log.i(TAG, "conexao unica: HTTP $code, total=$total, pos=$pos, forcada=$conexaoUnicaDetectada (${dataSpec.uri.host})")
+            // Sem Range (ou pequeno demais para valer a pena, ou servidor de conexao unica): conexao unica.
             if (code == 206 || code == 200) {
-                // 206 so da sonda: reabre ate o fim da janela pedida (sem teto
-                // se ela e o arquivo inteiro). Janela que cabe na sonda segue.
-                if (code == 206 && (pedido == C.LENGTH_UNSET.toLong() || pedido > PRIMEIRO)) {
+                // 206 so da sonda (quando enviamos fim limitado): reabre continuo ate o fim da janela pedida.
+                if (code == 206 && !jaEhUnica && (pedido == C.LENGTH_UNSET.toLong() || pedido > PRIMEIRO)) {
                     // A sonda acabou de resolver o destino: reabre nele.
                     val alvo = c.url
                     desconectar(c)
@@ -467,15 +508,16 @@ class ParaleloDataSource(
     // `limite` >= 0: para ali (o resto da resposta fica para quem desconectar).
     private fun lerTudo(c: HttpURLConnection, limite: Long = -1L): ByteArray {
         val esperado = c.contentLengthLong
-        val cap = if (limite >= 0) limite else if (esperado > 0) esperado else pedaco.toLong()
+        val teto = if (limite >= 0) limite else if (esperado > 0) esperado else -1L
+        val cap = if (teto > 0) teto.coerceAtMost(Int.MAX_VALUE.toLong()) else pedaco.toLong()
         val out = java.io.ByteArrayOutputStream(cap.toInt())
         val origem = PassivoMedidor.origemDe(c.url)
         conferirCancelamento()
         c.inputStream.use { inp ->
             val tmp = ByteArray(64 * 1024)
-            while (limite < 0 || out.size() < limite) {
+            while (teto < 0 || out.size() < teto) {
                 conferirCancelamento()
-                val quero = if (limite < 0) tmp.size else minOf(tmp.size.toLong(), limite - out.size()).toInt()
+                val quero = if (teto < 0) tmp.size else minOf(tmp.size.toLong(), teto - out.size()).toInt()
                 val n = inp.read(tmp, 0, quero)
                 conferirCancelamento()
                 if (n < 0) break

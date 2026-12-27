@@ -864,6 +864,7 @@ static int    dvPedido;      // afirmacao do addon; sem uso no AVPlay (ver hdr)
 // entao a maquina roda inteira no fio principal.
 static NvReconexao recon;
 static int    reconProxima, reconPermitida, reconIniciou;
+static int    conexaoUnicaProxima, conexaoUnicaAtual;
 static int    reconAudio = -1, reconLeg = -1, reconFaixasPend;
 static double reconBuscar = -1.0;
 static int recarregarPausa = -1, pausaPedida;
@@ -953,6 +954,7 @@ int video_tocar(const char *url) {
   snprintf(urlAtual, sizeof urlAtual, "%s", url);
   nv_recon_zerar(&recon);
   reconPermitida = reconProxima; reconProxima = 0; reconIniciou = 0;
+  conexaoUnicaAtual = conexaoUnicaProxima; conexaoUnicaProxima = 0;
   reconAudio = reconLeg = -1; reconFaixasPend = 0; reconBuscar = -1.0;
   recarregarPausa = -1; pausaPedida = 0;
   nAudio = nLeg = 0; audioAtual = 0; legAtual = -1; faixasLidas = 0;
@@ -1638,6 +1640,8 @@ void video_estatisticas(VideoStats *s) {
 // O AVPlay nao expoe o par bufferingStart/End; sem sinal, nunca afirma travo.
 unsigned video_bufferando_ms(void) { return 0; }
 void video_definir_reconexao(int sim) { reconProxima = sim ? 1 : 0; }
+void video_definir_conexao_unica(int sim) { conexaoUnicaProxima = sim ? 1 : 0; }
+int  video_conexao_unica_atual(void) { return conexaoUnicaAtual; }
 int  video_reconectando(void) {
   return nv_recon_ativa(&recon) && (recon.pendente || !pronto) ? recon.tentativa : 0;
 }

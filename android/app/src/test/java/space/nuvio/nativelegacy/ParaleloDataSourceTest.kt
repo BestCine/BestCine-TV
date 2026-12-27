@@ -563,4 +563,89 @@ class ParaleloDataSourceTest {
         assertFalse(ParaleloDataSource.serve(android.net.Uri.parse("http://[::1]:49152/video.mkv")))
         assertTrue(ParaleloDataSource.serve(android.net.Uri.parse("https://example.invalid/video.mkv")))
     }
+
+    @Test fun cabecalhoConexaoUnicaNoRedirectDesligaParaleloEMantemNoSeek() {
+        val total = 50L shl 20
+        val destinos = DestinosAddon(agora = { 1000L })
+        val faixasCdn = java.util.Collections.synchronizedList(ArrayList<String>())
+        val novaCon: (URL) -> HttpURLConnection = { url ->
+            if (url.host == "addon.invalid") {
+                object : ConexaoFalsa(url) {
+                    override fun getResponseCode(): Int = 307
+                    override fun getHeaderField(name: String?): String? = when (name) {
+                        "Location" -> "https://proxy.invalid/?t=abc"
+                        "X-Stream-Single-Connection" -> "1"
+                        else -> null
+                    }
+                }
+            } else {
+                object : ConexaoFaixa(url, total) {
+                    override fun getResponseCode(): Int {
+                        faixasCdn += (getRequestProperty("Range") ?: "")
+                        return super.getResponseCode()
+                    }
+                }
+            }
+        }
+        val execField = ParaleloDataSource::class.java.getDeclaredField("exec").apply { isAccessible = true }
+
+        // 1a abertura: 307 envia X-Stream-Single-Connection: 1 -> cai em conexao unica (sem pool)
+        val f1 = ParaleloDataSource(null, emptyMap(), destinos = destinos, novaConexao = novaCon,
+            dormir = { throw AssertionError("nao deve esperar retry") })
+        try {
+            val len = f1.open(DataSpec.Builder()
+                .setUri(android.net.Uri.parse("https://addon.invalid/r/tok/video.mp4"))
+                .setPosition(0L).setLength(C.LENGTH_UNSET.toLong()).build())
+            assertEquals(total, len)
+            assertTrue("nao deve abrir pool paralelo", execField.get(f1) == null)
+            assertTrue(destinos.ehUnica("https://addon.invalid/r/tok/video.mp4"))
+        } finally { f1.close() }
+
+        // 2a abertura (seek): vai direto ao destino lembrado e ja pede Range aberto (bytes=pos-)
+        faixasCdn.clear()
+        val posSeek = 12L shl 20
+        val f2 = ParaleloDataSource(null, emptyMap(), destinos = destinos, novaConexao = novaCon,
+            dormir = { throw AssertionError("nao deve esperar retry") })
+        try {
+            val len = f2.open(DataSpec.Builder()
+                .setUri(android.net.Uri.parse("https://addon.invalid/r/tok/video.mp4"))
+                .setPosition(posSeek).setLength(C.LENGTH_UNSET.toLong()).build())
+            assertEquals(total - posSeek, len)
+            assertTrue("seek tambem deve ficar em conexao unica", execField.get(f2) == null)
+            assertEquals(listOf("bytes=$posSeek-"), faixasCdn)
+        } finally { f2.close() }
+    }
+
+    @Test fun acceptRangesForaDoPadraoDesligaParalelo() {
+        val total = 50L shl 20
+        val execField = ParaleloDataSource::class.java.getDeclaredField("exec").apply { isAccessible = true }
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { url ->
+            object : ConexaoFaixa(url, total) {
+                override fun getHeaderField(name: String?): String? =
+                    if (name.equals("Accept-Ranges", true)) "0-$total" else super.getHeaderField(name)
+            }
+        }, dormir = { throw AssertionError("nao deve esperar retry") })
+        try {
+            val len = fonte.open(DataSpec.Builder()
+                .setUri(android.net.Uri.parse("https://cdn.invalid/video.mp4"))
+                .setPosition(0L).setLength(C.LENGTH_UNSET.toLong()).build())
+            assertEquals(total, len)
+            assertTrue("Accept-Ranges nao-RFC deve forcar conexao unica", execField.get(fonte) == null)
+        } finally { fonte.close() }
+    }
+
+    @Test fun destinoXtreamDesligaParalelo() {
+        val total = 50L shl 20
+        val execField = ParaleloDataSource::class.java.getDeclaredField("exec").apply { isAccessible = true }
+        val fonte = ParaleloDataSource(null, emptyMap(), novaConexao = { url ->
+            ConexaoFaixa(url, total)
+        }, dormir = { throw AssertionError("nao deve esperar retry") })
+        try {
+            val len = fonte.open(DataSpec.Builder()
+                .setUri(android.net.Uri.parse("http://panel.invalid/series/user/pass/386199.mp4"))
+                .setPosition(0L).setLength(C.LENGTH_UNSET.toLong()).build())
+            assertEquals(total, len)
+            assertTrue("URL Xtream /series/ deve ficar em conexao unica", execField.get(fonte) == null)
+        } finally { fonte.close() }
+    }
 }

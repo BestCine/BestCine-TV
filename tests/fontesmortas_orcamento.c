@@ -49,6 +49,7 @@ void addons_consulta_liberar(AddonsConsulta *query) { (void)query; }
 void player_definir_tentativa(int i, int n) { (void)i; (void)n; }
 void video_definir_dv(int d) { (void)d; }
 void video_definir_cabecalhos(const char *c) { (void)c; }
+void video_definir_conexao_unica(int s) { (void)s; }
 void video_definir_mp4(int m) { (void)m; }
 void marco(const char *s) { (void)s; }
 const char *i18n(const char *s) { return s; }

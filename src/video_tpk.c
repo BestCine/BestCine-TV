@@ -138,6 +138,7 @@ static Uint32 legEsperaSeekEm;
 // antes dele (Video.cs, ErrorOccurred).
 static NvReconexao recon;
 static int reconProxima, reconPermitida, reconIniciou;
+static int conexaoUnicaProxima, conexaoUnicaAtual;
 static volatile int reconErroPend, reconErroCod, reconLinhaRede;
 // Escolhas no instante da queda, e o que falta devolver ao recarregar que abriu.
 static int reconAudio = -1, reconLeg = -1;
@@ -903,11 +904,12 @@ int video_tocar(const char *u) {
   // player.c supplies !ehCanal(): live must not open side connections to
   // IPTV providers, which can evict the playing session at the next HLS window.
   reconPermitida = reconProxima; reconProxima = 0;
-  if (reconPermitida) capmkv_iniciar(urlAtual);
+  conexaoUnicaAtual = conexaoUnicaProxima; conexaoUnicaProxima = 0;
+  if (reconPermitida && !conexaoUnicaAtual) capmkv_iniciar(urlAtual);
   else capmkv_zerar();
-  mkvGeracao++; mkvN = 0; faixasNovas = 0; mkvOlhou = 0; mkvSondarJa = 0; mkvNaoMkv = !reconPermitida;
+  mkvGeracao++; mkvN = 0; faixasNovas = 0; mkvOlhou = 0; mkvSondarJa = 0; mkvNaoMkv = !reconPermitida || conexaoUnicaAtual;
   // Um fio da fonte anterior ainda na rede ve a geracao mudada e descarta.
-  mkvEstado = urlAtual[0] && reconPermitida ? 1 : 0;
+  mkvEstado = urlAtual[0] && reconPermitida && !conexaoUnicaAtual ? 1 : 0;
   pausaPedida = 0; reconPausa = -1;
   nv_recon_zerar(&recon);
   reconIniciou = 0; reconErroPend = 0; reconLinhaRede = 0;
@@ -937,6 +939,8 @@ int video_tocar(const char *u) {
 }
 
 void video_definir_reconexao(int sim) { reconProxima = sim ? 1 : 0; }
+void video_definir_conexao_unica(int sim) { conexaoUnicaProxima = sim ? 1 : 0; }
+int  video_conexao_unica_atual(void) { return conexaoUnicaAtual; }
 int  video_recarregar(void) { return 0; }
 int  video_reconectando(void) {
   return nv_recon_ativa(&recon) && (recon.pendente || !pronto) ? recon.tentativa : 0;
