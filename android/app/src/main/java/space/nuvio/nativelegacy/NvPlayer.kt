@@ -141,6 +141,10 @@ object NvPlayer {
     private var abriuEm = 0L
     private var retentou = false
     private var forcarHlsAtual = false
+    private var forcarHevcAtual = false
+    private var retentouDvHevc = false
+    private var faixaDv = false
+    private var vigiaDvTelaPreta: Runnable? = null
     private var recuperacaoLive: LiveWindowRecovery? = null
     private var pronto = false
     private var duracaoEnviada = -1
@@ -1250,13 +1254,74 @@ object NvPlayer {
         return n.contains("dolby") || Regex("""\.dv(he|h1|av|a1)""").containsMatchIn(n)
     }
 
+    private fun ehFireTv(): Boolean =
+        android.os.Build.MANUFACTURER.equals("Amazon", ignoreCase = true) ||
+            android.os.Build.MODEL.startsWith("AFT", ignoreCase = true)
+
+    private fun ehDvPerfil7(codecs: String?): Boolean {
+        val c = (codecs ?: "").trim().lowercase()
+        return c.startsWith("dvhe.07") || c.startsWith("dvh1.07")
+    }
+
+    private fun cancelarVigiaDv() {
+        vigiaDvTelaPreta?.let { principal.removeCallbacks(it) }
+        vigiaDvTelaPreta = null
+    }
+
+    private fun reabrirEmHevcSemDv(minha: Int, motivo: String) {
+        if (!atual(minha) || forcarHevcAtual || retentouDvHevc) return
+        retentouDvHevc = true
+        cancelarVigiaDv()
+        val u = urlAtual
+        val c = cabAtual
+        val inicio = player?.currentPosition?.takeIf { it > 0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+            ?: inicioAtualMs
+        val geracao = geracaoNative
+        val pedido = pedidoAtivo
+        val fracao = if (inicio > 0) 0 else fracaoAtual
+        val hls = forcarHlsAtual
+        Log.i(TAG, "[player] Dolby Vision fallback -> HEVC/HDR10 ($motivo) pos=${inicio}ms")
+        principal.post {
+            if (atual(minha)) abrirMain(u, c, true, inicio, geracao, pedido, fracao, forcarHls = hls, forcarHevcSemDv = true)
+        }
+    }
+
+    private fun agendarVigiaDvTelaPreta(minha: Int) {
+        if (!atual(minha) || !(decoderDv || faixaDv) || quadroVisto || forcarHevcAtual || retentouDvHevc || vigiaDvTelaPreta != null) return
+        var aguardouBuffer = false
+        val tarefa = object : Runnable {
+            override fun run() {
+                if (!atual(minha) || quadroVisto || !(decoderDv || faixaDv) || forcarHevcAtual || retentouDvHevc) {
+                    vigiaDvTelaPreta = null
+                    return
+                }
+                val p = player
+                if (p == null) {
+                    vigiaDvTelaPreta = null
+                    return
+                }
+                if (p.playbackState == Player.STATE_READY && p.playWhenReady) {
+                    vigiaDvTelaPreta = null
+                    reabrirEmHevcSemDv(minha, "tela preta apos 3500 ms com decoder DV")
+                } else if (!aguardouBuffer && p.playbackState == Player.STATE_BUFFERING && p.playWhenReady) {
+                    aguardouBuffer = true
+                    principal.postDelayed(this, 3500L)
+                } else {
+                    vigiaDvTelaPreta = null
+                }
+            }
+        }
+        vigiaDvTelaPreta = tarefa
+        principal.postDelayed(tarefa, 3500L)
+    }
+
     // Cold opens and prepared opens share renderers, headers, cache, decoder
     // fallback and memory policy. Only preload's audio callbacks and source
     // factory stay dormant until this same player becomes the active session.
     private fun criarPlayer(act: Activity, url: String, cabecalhos: String, preset: Int,
                             pedidoCache: Int, preparando: Boolean, geracao: Int, construir: Boolean = true,
                             idiomaAudio: String = "", titulo: String = "", kbps: Int = kbpsDeclarado,
-                            forcarHls: Boolean = false): RecursosPlayer {
+                            forcarHls: Boolean = false, forcarHevcSemDv: Boolean = false): RecursosPlayer {
         // Em aparelho de pouca RAM (ActivityManager: isLowRamDevice,
         // memoryClass <= 128 MB ou totalMem <= 3 GiB; a TCL de 2,4 GB tem
         // memoryClass 192 e so cai pelo totalMem)
@@ -1351,6 +1416,15 @@ object NvPlayer {
                         .setAudioProcessors(arrayOf(r.proc)).build(), r.tap, { r.velocidadePcm })
             }.setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
+            if (forcarHevcSemDv) {
+                // Retornar lista vazia para video/dolby-vision faz o Media3 acionar
+                // MediaCodecUtil.getAlternativeCodecMimeType() -> video/hevc (camada base HDR10).
+                r.renderizadores.setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+                    if (mimeType == MimeTypes.VIDEO_DOLBY_VISION) emptyList()
+                    else androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
+                        .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+                }
+            }
             r.fabricaMidia = DefaultMediaSourceFactory(act)
                 // ParaleloDataSource faz as tres tentativas de transporte;
                 // nao empilhar outra rodada invisivel do Loader antes da
@@ -1366,7 +1440,7 @@ object NvPlayer {
                     report = { Log.i(TAG, it) },
                     liveTsUri = Uri.parse(url).takeIf { LivePlaylistDataSource.isLiveTs(it) },
                 ))
-            if (construir) construirPlayer(act, r)
+            if (construir) construirPlayer(act, r, forcarHevcSemDv)
             Log.i(TAG, "[player] buffer preset=$preset min=${minMs / 1000}s max=${maxMs / 1000}s teto=${bytes shr 20}MB preparo=$preparando")
             return r
         } catch (e: Exception) {
@@ -1375,7 +1449,7 @@ object NvPlayer {
         }
     }
 
-    private fun construirPlayer(act: Activity, r: RecursosPlayer) {
+    private fun construirPlayer(act: Activity, r: RecursosPlayer, forcarHevcSemDv: Boolean = false) {
         val builder = ExoPlayer.Builder(act, r.renderizadores).setLoadControl(r.carga).setMediaSourceFactory(r.fabricaMidia)
             // Renderer teardown runs on Media3's playback thread. Bound UI waits.
             .setReleaseTimeoutMs(200)
@@ -1383,7 +1457,7 @@ object NvPlayer {
         val seletor = if (r.idiomaAudio.isNotEmpty()) SeletorAudioPreparo(act, r.idiomaAudio)
                       else DefaultTrackSelector(act)
         seletor.parameters = seletor.parameters.buildUpon()
-            .setTunnelingEnabled(nativeTunneling()).build()
+            .setTunnelingEnabled(if (forcarHevcSemDv) false else nativeTunneling()).build()
         builder.setTrackSelector(seletor)
         r.fioPreparo?.let { builder.setPlaybackLooper(it.looper) }
         r.bandaPreparo?.let { builder.setBandwidthMeter(it) }
@@ -1401,7 +1475,7 @@ object NvPlayer {
 
     private fun abrirMain(url: String, cabecalhos: String, reabrindo: Boolean,
                           inicioMs: Int, geracao: Int, pedido: Int, fracao: Int = 0, esperaInicio: Long = -1L,
-                          preparada: Preparo? = null, forcarHls: Boolean = false) {
+                          preparada: Preparo? = null, forcarHls: Boolean = false, forcarHevcSemDv: Boolean = false) {
         if (pedido != pedidos.get()) {
             preparada?.recursos?.let { soltarRecursosPreparo(it) }
             return
@@ -1428,7 +1502,7 @@ object NvPlayer {
             val ms = SystemClock.elapsedRealtime() - espera
             if (liberacoesEmCurso.get() > 0 && (limitedNext || limitedSession || singleConnNext || singleConnSession || ms < 3000)) {
                 principal.postDelayed({
-                    abrirMain(url, cabecalhos, reabrindo, inicioMs, geracao, pedido, fracao, espera, preparada, forcarHls)
+                    abrirMain(url, cabecalhos, reabrindo, inicioMs, geracao, pedido, fracao, espera, preparada, forcarHls, forcarHevcSemDv)
                 }, 25)
                 return
             }
@@ -1452,13 +1526,17 @@ object NvPlayer {
         fracaoPendente = 0
         abriuEm = SystemClock.elapsedRealtime()
         forcarHlsAtual = forcarHls
-        if (!reabrindo) retentou = false
+        forcarHevcAtual = forcarHevcSemDv
+        if (!reabrindo) {
+            retentou = false
+            retentouDvHevc = false
+        }
         try {
             ParaleloDataSource.Estat.zerar()
             quadrosPerdidos = 0L; statsTiques = 0
             val titulo = tituloPedido
             tituloAberto = ""
-            val r = preparada?.recursos ?: criarPlayer(act, url, cabecalhos, bufferPreset, cacheMbPedido, false, geracao, titulo = titulo, forcarHls = forcarHls)
+            val r = preparada?.recursos ?: criarPlayer(act, url, cabecalhos, bufferPreset, cacheMbPedido, false, geracao, titulo = titulo, forcarHls = forcarHls, forcarHevcSemDv = forcarHevcSemDv)
             if (preparada != null) {
                 medidorToken = medidor.sessao(geracao)
                 r.promover(medidorToken)
@@ -1548,6 +1626,7 @@ object NvPlayer {
     // Sobe a sessao e solta tudo; qualquer callback pendente do player velho
     // morre na conferencia do numero.
     private fun liberar() {
+        cancelarVigiaDv()
         recuperacaoLive?.cancel()
         recuperacaoLive = null
         sessao++
@@ -1566,6 +1645,7 @@ object NvPlayer {
         assinatura = ""
         audios = ArrayList(); legendas = ArrayList()
         decoderDv = false
+        faixaDv = false
         ultHdr = ""; ultDv = -1; ultAtmos = -1
         avisouSemAudio = false
         val sv = superficie
@@ -2093,6 +2173,7 @@ object NvPlayer {
 
         override fun onRenderedFirstFrame() {
             if (!atual(minha)) return
+            cancelarVigiaDv()
             Log.i(TAG, "[player] onRenderedFirstFrame renderer=video loadMs=${SystemClock.elapsedRealtime() - abriuEm} sessao=$sessao hdr=$ultHdr holder=${System.identityHashCode(superficie?.holder)} soltando=${soltando != null}")
             esconderQuadro()
             ev(EV_PRIMEIRO_QUADRO)
@@ -2121,6 +2202,21 @@ object NvPlayer {
                 }
             }
             publicarHdr(tracks)
+            var temFaixaDv = false
+            for (g in tracks.groups) if (g.type == C.TRACK_TYPE_VIDEO) {
+                for (i in 0 until g.length) if (g.isTrackSelected(i)) {
+                    val f = g.getTrackFormat(i)
+                    if (f.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+                        temFaixaDv = true
+                        if (!forcarHevcAtual && !retentouDvHevc && ehFireTv() && ehDvPerfil7(f.codecs)) {
+                            reabrirEmHevcSemDv(minha, "DV Profile 7 (${f.codecs}) em Fire TV")
+                            return
+                        }
+                    }
+                }
+            }
+            faixaDv = temFaixaDv
+            if (faixaDv && !quadroVisto) agendarVigiaDvTelaPreta(minha)
         }
 
         override fun onCues(cueGroup: CueGroup) {
@@ -2265,6 +2361,7 @@ object NvPlayer {
 
         override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
             relatarAudio(minha, "AudioTrack avancando inicioMs=$playoutStartSystemTimeMs")
+            if (atual(minha) && (decoderDv || faixaDv) && !quadroVisto) agendarVigiaDvTelaPreta(minha)
         }
 
         override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
@@ -2290,6 +2387,7 @@ object NvPlayer {
             Log.i(TAG, "[player] decoder de video: $decoderName")
             decoderDv = decoderDolby(decoderName)
             player?.let { publicarHdr(it.currentTracks) }
+            if (decoderDv && !quadroVisto) agendarVigiaDvTelaPreta(minha)
         }
     }
 
