@@ -1263,6 +1263,25 @@ object NvPlayer {
         return c.startsWith("dvhe.07") || c.startsWith("dvh1.07")
     }
 
+    // Verifica se o DISPLAY conectado realmente anuncia suporte a Dolby Vision.
+    // Em TVs 1080p/SDR ou HDR10-only ligadas a Fire Stick 4K / TV Box com decoder DV,
+    // usar o decoder video/dolby-vision gera tela preta so com audio; desativando-o,
+    // o Media3 seleciona automaticamente a camada base HEVC (HDR10/SDR).
+    private fun telaSuportaDolbyVision(act: Activity): Boolean {
+        return try {
+            val disp = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                act.display ?: @Suppress("DEPRECATION") act.windowManager.defaultDisplay
+            } else {
+                @Suppress("DEPRECATION") act.windowManager.defaultDisplay
+            }
+            @Suppress("DEPRECATION")
+            val tipos = disp?.hdrCapabilities?.supportedHdrTypes
+            tipos != null && tipos.contains(android.view.Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun cancelarVigiaDv() {
         vigiaDvTelaPreta?.let { principal.removeCallbacks(it) }
         vigiaDvTelaPreta = null
@@ -1416,11 +1435,14 @@ object NvPlayer {
                         .setAudioProcessors(arrayOf(r.proc)).build(), r.tap, { r.velocidadePcm })
             }.setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
-            if (forcarHevcSemDv) {
-                // Retornar lista vazia para video/dolby-vision faz o Media3 acionar
-                // MediaCodecUtil.getAlternativeCodecMimeType() -> video/hevc (camada base HDR10).
+            val telaDv = telaSuportaDolbyVision(act)
+            val desativarDv = forcarHevcSemDv || !telaDv
+            if (desativarDv) {
+                Log.i(TAG, "[player] Dolby Vision desativado (forcarHevc=$forcarHevcSemDv, telaDv=$telaDv); usando camada base HEVC")
+                // Retornar lista mutavel vazia para video/dolby-vision faz o Media3 acionar
+                // MediaCodecUtil.getAlternativeCodecMimeType() -> video/hevc (camada base HDR10/SDR).
                 r.renderizadores.setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-                    if (mimeType == MimeTypes.VIDEO_DOLBY_VISION) emptyList()
+                    if (mimeType == MimeTypes.VIDEO_DOLBY_VISION) ArrayList()
                     else androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT
                         .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
                 }
