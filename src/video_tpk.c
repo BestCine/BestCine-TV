@@ -452,7 +452,7 @@ static void abrirHost(const char *url, const char *cab) {
   if (mfEsperarAntes(url, cab)) return;   // mfBombear abre quando a sonda responder
   if (!mkvfix_e_url(url) && !proxyts_e_url(url) && !dts_tpk_e_url(url) && !proxydoh_e_url(url)) {
     char dohUrl[256];
-    if (proxydoh_url(nv_media_url(url), cab, dohUrl, sizeof dohUrl)) {
+    if (proxydoh_url_origem(nv_media_url(url), nv_media_url(urlAtual), cab, dohUrl, sizeof dohUrl)) {
       hAbrir(dohUrl, "");
       return;
     }

@@ -2797,8 +2797,8 @@ static int tocarInterno(const char *url, int comDV) {
       bufferedUrl,sizeof bufferedUrl);
   if(ownBuffer)loadUrl=bufferedUrl;
   char dohUrl[256];
-  if (!ownBuffer && !modoLoad && !proxyts_e_url(loadUrl) && !proxydoh_e_url(loadUrl) &&
-      proxydoh_url(nv_media_url(loadUrl), cabsHttp, dohUrl, sizeof dohUrl)) {
+  if (!ownBuffer && !proxyts_e_url(loadUrl) && !proxydoh_e_url(loadUrl) &&
+      proxydoh_url_origem(nv_media_url(loadUrl), nv_media_url(urlAtual), cabsHttp, dohUrl, sizeof dohUrl)) {
     loadUrl = dohUrl;
   }
   { char hh[768];

@@ -308,6 +308,7 @@ static int pxPlaylist(const char *url, const char *cabs, PxLista *l, char *final
     char fin[NV_MEDIA_URL_MAX];
     char *b;
     fin[0] = 0;
+    if (rede_dns_modo() != REDE_DNS_SISTEMA) rede_doh_forcar_url(atual);
     if (cabs && *cabs) {
       char copia[512];
       const char *v[8];
@@ -434,6 +435,7 @@ static void pxHls(PxConexao *c, const char *urlLista, const char *cabs) {
       pthread_mutex_lock(&trava); cancelarEmCurso = &c->cancelar; pthread_mutex_unlock(&trava);
       { char copia[512];
         const char *v[8];
+        if (rede_dns_modo() != REDE_DNS_SISTEMA) rede_doh_forcar_url(l.uri[i]);
         snprintf(copia, sizeof copia, "%s", cabs ? cabs : "");
         b = (unsigned char *)rede_baixar_bin_medido_controle(l.uri[i], 15, pxVetor(copia, v), &ctl,
                                                              &n, &md); }
@@ -667,6 +669,7 @@ static void *pxAtender(void *u) {
     char fin[NV_MEDIA_URL_MAX];
     char *b;
     fin[0] = 0;
+    if (rede_dns_modo() != REDE_DNS_SISTEMA) rede_doh_forcar_url(c->fonte);
     if (cabs[0]) {
       // Com os cabecalhos do addon (#283): sem eles o CDN recusa, e a sonda
       // concluiria "nao e playlist" e mandaria o uMS direto — que e o caminho
