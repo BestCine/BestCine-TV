@@ -3197,9 +3197,35 @@ static char *rede_baixar_interno3(const char *url, int segundos, long *tam,
   return baldeFinal(&b);
 }
 
-typedef struct { size_t n; int limitado; } UrlSonda;
+typedef struct {
+  size_t n;
+  int limitado;
+  int httpStatus;
+  char location[NV_MEDIA_URL_MAX];
+} UrlSonda;
 // CURLINFO_CONTENT_TYPE = CURLINFO_STRING (0x100000) + 18.
 #define INFO_CONTENT_TYPE 1048594
+static size_t receberCabSonda(void *dados, size_t tam, size_t qtd, void *u) {
+  UrlSonda *s = u;
+  size_t bytes;
+  const char *p = dados;
+  if (tam && qtd > SIZE_MAX / tam) return 0;
+  bytes = tam * qtd;
+  if (bytes > 5 && !strncasecmp(p, "HTTP/", 5)) {
+    const char *sp = memchr(p, ' ', bytes);
+    s->httpStatus = sp ? atoi(sp + 1) : 0;
+    s->location[0] = 0;
+  } else if (bytes > 9 && !strncasecmp(p, "Location:", 9)) {
+    const char *v = p + 9, *fim = p + bytes;
+    while (v < fim && (*v == ' ' || *v == '\t')) v++;
+    while (fim > v && (fim[-1] == '\r' || fim[-1] == '\n' || fim[-1] == ' ' || fim[-1] == '\t')) fim--;
+    if (fim > v && (size_t)(fim - v) < sizeof s->location) {
+      memcpy(s->location, v, (size_t)(fim - v));
+      s->location[fim - v] = 0;
+    }
+  }
+  return bytes;
+}
 static size_t receberSonda(void *dados, size_t tam, size_t qtd, void *u) {
   UrlSonda *s = u;
   size_t bytes;
@@ -3207,6 +3233,14 @@ static size_t receberSonda(void *dados, size_t tam, size_t qtd, void *u) {
   if (tam && qtd > SIZE_MAX / tam) return 0;
   if (redeCancelLocal && *redeCancelLocal) { redeCancelouLocal = 1; return 0; }
   bytes = tam * qtd;
+  // Em redirecionamentos (3xx, ex.: 307/302 com corpo "Temporary Redirect..."),
+  // consome ate 16 KB sem abortar com CURLE_WRITE_ERROR (23) para que a libcurl
+  // conclua o salto normalmente e preencha CURLINFO_REDIRECT_URL.
+  if (s->httpStatus >= 300 && s->httpStatus < 400) {
+    if (bytes > 16384 - s->n) { s->n = 16384; s->limitado = 1; return 0; }
+    s->n += bytes;
+    return bytes;
+  }
   if (bytes > 64 - s->n) { s->n = 64; s->limitado = 1; return 0; }
   s->n += bytes;
   return bytes;
@@ -3220,14 +3254,12 @@ int rede_url_final_cab(const char *url, int segundos, const char *const *cab,
 int rede_url_final_tipo(const char *url, int segundos, const char *const *cab,
                         char *dst, unsigned tam, int *status,
                         char *mime, unsigned mimeTam, long *corpo) {
-  UrlSonda s = {0};
-  Vigia vigia;
-  void *c, *lista = NULL;
-  char *fim = NULL;
+  UrlSonda *s;
+  void *lista = NULL;
   char hopUrl[NV_MEDIA_URL_MAX];
   long http = 0;
-  unsigned long prazoMs;
-  int r = 0, ok, k, hop;
+  unsigned long prazoTotalMs, inicioMs;
+  int r = 0, ok = 0, k, hop;
   if (status) *status = 0;
   if (mime && mimeTam) mime[0] = 0;
   if (corpo) *corpo = -1;
@@ -3242,69 +3274,95 @@ int rede_url_final_tipo(const char *url, int segundos, const char *const *cab,
     snprintf(hopUrl, sizeof hopUrl, "%s", src);
     free(grande);
   }
-  c = pegarHandle(hopUrl);
-  if (!c) return 0;
-  curl_setopt(c, OPT_WRITEFUNCTION, receberSonda);
-  curl_setopt(c, OPT_WRITEDATA, &s);
-  // Redirecionamentos seguidos salto a salto (ate 10): garante que cada host de destino
-  // apos 301/302/303/307/308 receba DoH (CURLOPT_RESOLVE) em vez de cair no DNS bloqueado
-  // da operadora.
-  curl_setopt(c, OPT_FOLLOWLOCATION, (long)0);
-  prazoMs = (unsigned long)(segundos > 0 ? segundos : 20) * 1000UL;
-  opcoesComuns(c, prazoMs);
-  ligarVigia(c, &vigia, prazoMs);
-  // Um pedaco minusculo em vez de HEAD: varios servidores de debrid respondem
-  // HEAD com 405 ou mentem no redirecionamento, mas honram Range.
-  curl_setopt(c, OPT_RANGE, "0-63");
+  s = calloc(1, sizeof *s);
+  if (!s) return 0;
   for (k = 0; cab && cab[k]; k++) {
     void *nova = slist_append(lista, cab[k]);
-    if (!nova) { if (lista) slist_free(lista); soltarHandleR(c, 1, hopUrl); return 0; }
+    if (!nova) { if (lista) slist_free(lista); free(s); return 0; }
     lista = nova;
   }
-  if (lista) curl_setopt(c, OPT_HTTPHEADER, lista);
+  prazoTotalMs = (unsigned long)(segundos > 0 ? segundos : 20) * 1000UL;
+  inicioMs = redeAgoraMs();
+  // Redirecionamentos seguidos salto a salto (ate 10) com handle limpo por salto:
+  // garante que cada host de destino apos 301/302/303/307/308 receba DoH
+  // (CURLOPT_RESOLVE) em vez de cair no DNS bloqueado da operadora.
   for (hop = 0; hop < 10; hop++) {
-    char *prox = NULL;
-    s.n = 0;
-    s.limitado = 0;
+    Vigia vigia;
+    void *c;
+    char *prox = NULL, *fim = NULL;
+    unsigned long gasto = redeAgoraMs() - inicioMs;
+    unsigned long restanteMs;
+    if (hop > 0 && gasto >= prazoTotalMs) break;
+    restanteMs = (gasto < prazoTotalMs) ? (prazoTotalMs - gasto) : 1000UL;
+    if (restanteMs < 1500UL && hop > 0) restanteMs = 1500UL;
+    s->n = 0;
+    s->limitado = 0;
+    s->httpStatus = 0;
+    s->location[0] = 0;
     http = 0;
+    r = 0;
     // Em saltos de redirect (hop > 0), aplica DoH proativamente quando o modo DoH estiver
     // ativo, evitando esperar timeout de sinkhole da operadora antes do fallback.
     if (hop > 0 && rede_dns_modo() != REDE_DNS_SISTEMA) {
       bcDohMarcarBloqueadoUrl(hopUrl);
     }
+    c = pegarHandle(hopUrl);
+    if (!c) { r = 7; break; }
+    curl_setopt(c, OPT_WRITEFUNCTION, receberSonda);
+    curl_setopt(c, OPT_WRITEDATA, s);
+    curl_setopt(c, OPT_HEADERFUNCTION, receberCabSonda);
+    curl_setopt(c, OPT_HEADERDATA, s);
+    curl_setopt(c, OPT_FOLLOWLOCATION, (long)0);
+    opcoesComuns(c, restanteMs);
+    ligarVigia(c, &vigia, restanteMs);
+    // Um pedaco minusculo em vez de HEAD: varios servidores de debrid respondem
+    // HEAD com 405 ou mentem no redirecionamento, mas honram Range.
+    curl_setopt(c, OPT_RANGE, "0-63");
+    if (lista) curl_setopt(c, OPT_HTTPHEADER, lista);
     curl_setopt(c, OPT_URL, hopUrl);
     r = performTmdb(c, hopUrl);
     curl_getinfo(c, INFO_RESPONSE_CODE, &http);
-    if ((!r || (r == 23 && s.limitado)) && !redeCancelouLocal &&
+    if ((!r || (r == 23 && s->limitado)) && !redeCancelouLocal &&
         (http == 301 || http == 302 || http == 303 || http == 307 || http == 308)) {
+      const char *alvo = NULL;
       curl_getinfo(c, INFO_REDIRECT_URL, &prox);
-      if (prox && *prox &&
-          (!strncmp(prox, "http://", 7) || !strncmp(prox, "https://", 8)) &&
-          strlen(prox) < sizeof hopUrl) {
-        snprintf(hopUrl, sizeof hopUrl, "%s", prox);
+      if (prox && *prox) alvo = prox;
+      else if (s->location[0]) alvo = s->location;
+      if (alvo && *alvo &&
+          (!strncmp(alvo, "http://", 7) || !strncmp(alvo, "https://", 8)) &&
+          strlen(alvo) < sizeof hopUrl) {
+        char proxCopia[NV_MEDIA_URL_MAX];
+        snprintf(proxCopia, sizeof proxCopia, "%s", alvo);
+        if (lista) curl_setopt(c, OPT_HTTPHEADER, (void *)0);
+        soltarHandleR(c, r, hopUrl);
+        snprintf(hopUrl, sizeof hopUrl, "%s", proxCopia);
         continue;
       }
     }
+    curl_getinfo(c, INFO_URL_FINAL, &fim);
+    if (fim && *fim && strlen(fim) < sizeof hopUrl) {
+      snprintf(hopUrl, sizeof hopUrl, "%s", fim);
+    }
+    if (mime && mimeTam) {
+      char *ct = NULL, *pv;
+      unsigned k2 = 0;
+      curl_getinfo(c, INFO_CONTENT_TYPE, &ct);
+      for (pv = ct; pv && *pv && *pv != ';' && k2 + 1 < mimeTam; pv++)
+        if (*pv != ' ' && *pv != '\t') mime[k2++] = (char)tolower((unsigned char)*pv);
+      mime[k2] = 0;
+    }
+    if (lista) curl_setopt(c, OPT_HTTPHEADER, (void *)0);
+    soltarHandleR(c, r, hopUrl);
     break;
   }
-  curl_getinfo(c, INFO_URL_FINAL, &fim);
-  if (!fim || !*fim) fim = hopUrl;
   if (status) *status = (int)http;
-  if (mime && mimeTam) {
-    char *ct = NULL, *pv;
-    unsigned k2 = 0;
-    curl_getinfo(c, INFO_CONTENT_TYPE, &ct);
-    for (pv = ct; pv && *pv && *pv != ';' && k2 + 1 < mimeTam; pv++)
-      if (*pv != ' ' && *pv != '\t') mime[k2++] = (char)tolower((unsigned char)*pv);
-    mime[k2] = 0;
-  }
   // Corpo inteiro conhecido so num 200 que acabou antes do nosso teto de 64 B.
-  if (corpo && http == 200 && !s.limitado && !r) *corpo = (long)s.n;
+  if (corpo && http == 200 && !s->limitado && !r) *corpo = (long)s->n;
   // Curl23 so vale quando NOS cortamos o corpo apos o teto. Um corpo cortado
   // pelo servidor (curl18/56) ou outro erro continua falha de transporte.
-  ok = (!r || (r == 23 && s.limitado)) && !redeCancelouLocal &&
-       http >= 200 && http < 300 && fim && *fim;
-  if (ok) ok = nv_media_url_guardar(fim, dst, tam);
+  ok = (!r || (r == 23 && s->limitado)) && !redeCancelouLocal &&
+       http >= 200 && http < 300 && hopUrl[0];
+  if (ok) ok = nv_media_url_guardar(hopUrl, dst, tam);
   // DIZER POR QUE FALHOU. Quem chama (streams.c) so imprimia "N nao resolveu",
   // e "nao resolveu" cobre coisas muito diferentes: host que nao existe (6),
   // recusa de conexao (7), estouro de tempo (28), TLS (35, 60) e HTTP 4xx/5xx
@@ -3316,8 +3374,8 @@ int rede_url_final_tipo(const char *url, int segundos, const char *const *cab,
            rede_url_publica(hopUrl, seg, sizeof seg));
     fflush(stdout);
   }
-  if (lista) { curl_setopt(c, OPT_HTTPHEADER, (void *)0); slist_free(lista); }
-  soltarHandleR(c, r, hopUrl);
+  if (lista) slist_free(lista);
+  free(s);
   return ok;
 }
 
