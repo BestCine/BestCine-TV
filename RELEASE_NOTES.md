@@ -1,17 +1,17 @@
-## 📺 BestCine TV v1.1.38 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.39 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.38)
-- **Correção de tela preta em vídeos 4K Dolby Vision (Fire TV Stick 4K, Google TV e Android TV):**
-  - O player agora verifica se a TV conectada realmente anuncia suporte a **Dolby Vision** (`HDR_TYPE_DOLBY_VISION`). Em TVs 1080p/SDR ou HDR10-only ligadas a Fire Stick 4K ou TV Box, o decoder `video/dolby-vision` é desativado automaticamente já na abertura, fazendo o Media3 reproduzir a camada base **HEVC** com imagem normal e sem tela preta.
-  - Em TVs com suporte nativo a Dolby Vision, o modo DV segue ativo normalmente e agora conta com fallback automático para **HEVC/HDR10** em arquivos **DV Profile 7** no Fire TV e caso ocorra tela preta com áudio tocando após 3,5 s.
-- **Conexão única automática em fontes HTTP/proxy/IPTV (Google TV, Android TV, Samsung Tizen e LG webOS):**
-  - Adicionado suporte ao sinalizador `behaviorHints.singleConnection`, ao cabeçalho `X-Stream-Single-Connection`, a caminhos padrão de mídia progressiva com sessão única e a servidores com cabeçalho `Accept-Ranges` fora do padrão RFC.
-  - Nessas fontes, o player no Android TV/Google TV usa uma conexão contínua única em vez de abrir 4 conexões `Range` paralelas (`ParaleloDataSource`), e todas as Smart TVs (Android TV, Tizen e webOS) evitam sondas paralelas simultâneas (`capmkv`, `seekprobe`, `legsync`, pré-carregamento), eliminando quedas repetidas de `"Conexão caiu, reconectando…"` e erros de decodificação — preservando integralmente as 4 conexões paralelas em CDNs de alta velocidade.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.39)
+- **Melhorias no DNS Anti-Bloqueio (DoH):**
+  - Aprimoramentos de estabilidade e compatibilidade no carregamento e reprodução de mídia em Smart TVs (Samsung Tizen, LG webOS e Android TV / Google TV / Fire TV).
+- **Notas no formato original de cada fonte (igual ao BestCine PC/Celular):**
+  - Avaliações do **TMDB** e **IMDb** agora exibidas na escala original **`0–10`** (ex.: `8,7`), mantendo **Rotten Tomatoes** e **Popcornmeter** em **`%`** e **Metacritic** em **`0–100`**.
+- **Diagnóstico de rede:**
+  - Registros mais claros no painel de logs pela rede local para facilitar a identificação de falhas de conexão e reprodução.
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões da conta **BestCine**, **Trakt** e **Simkl** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 
