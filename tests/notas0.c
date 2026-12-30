@@ -155,7 +155,7 @@ int main(void) {
   extras_pedir("tt0111161", 0, 0);
   esperarFio();
   assert(extras_nota(EX_IMDB) == 62);
-  assert(extras_nota(EX_TMDB) == 700);
+  assert(extras_nota(EX_TMDB) == 70);
   assert(extras_nota(EX_TOMATOES) == 590);
   assert(extras_nota(EX_METACRITIC) == 530);
   assert(extras_nota_trakt() == 67);

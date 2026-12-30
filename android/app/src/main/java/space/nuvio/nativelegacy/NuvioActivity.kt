@@ -985,7 +985,7 @@ class NuvioActivity : SDLActivity() {
     fun httpPedir(metodo: String, url: String, cabs: String, corpo: ByteArray?, prazoMs: Int): ByteArray {
         var con: java.net.HttpURLConnection? = null
         return try {
-            con = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            con = BestCineTvDohDns.openConnection(java.net.URL(url))
             val prazo = if (prazoMs > 0) prazoMs else 20000
             con.connectTimeout = minOf(prazo, 10000)
             con.readTimeout = prazo

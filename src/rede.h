@@ -451,6 +451,7 @@ void rede_preparar(void);
 enum { REDE_DNS_CLOUDFLARE = 0, REDE_DNS_GOOGLE = 1, REDE_DNS_SISTEMA = 2 };
 void rede_definir_dns(int modo);
 int  rede_dns_modo(void);
+void rede_doh_forcar_url(const char *url);
 
 // URL SEGURA PARA LOG: so o esquema e o host, com o caminho cortado.
 //

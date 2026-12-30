@@ -24,6 +24,8 @@
 #include "velocidade.h"
 #include "cacheboost.h"
 #include "moviebuffer.h"
+#include "proxyts.h"
+#include "proxydoh.h"
 #include "memlog.h"
 #include "dts/dts_playback.h"
 #include "dts_tv.h"
@@ -2794,6 +2796,11 @@ static int tocarInterno(const char *url, int comDV) {
       cacheboost_buffer_mb(ajustes_buffer_preset(),memlog_livre_mb()),
       bufferedUrl,sizeof bufferedUrl);
   if(ownBuffer)loadUrl=bufferedUrl;
+  char dohUrl[256];
+  if (!ownBuffer && !modoLoad && !proxyts_e_url(loadUrl) && !proxydoh_e_url(loadUrl) &&
+      proxydoh_url(nv_media_url(loadUrl), cabsHttp, dohUrl, sizeof dohUrl)) {
+    loadUrl = dohUrl;
+  }
   { char hh[768];
     montarHttpHeader(hh, sizeof hh);
     montarCarga(carga, sizeof carga, nv_media_url(loadUrl), modoLoad, dolby, hh,
@@ -2872,6 +2879,7 @@ static void pararSessao(void) {
    * pipeline must not queue an error for the replacement source. */
   __atomic_add_fetch(&sessao, 1, __ATOMIC_ACQ_REL);
   moviebuffer_stop();
+  proxydoh_parar();
   int tinhaDts = dtsSessao != NULL;
   DtsPlayback *antigoDts = dtsSessao;
   dtsSessao = NULL;

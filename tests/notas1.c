@@ -139,6 +139,7 @@ int main(void) {
     "{\"imdbid\":\"tt0111161\",\"ratings\":["
     "{\"source\":\"imdb\",\"value\":8.7,\"score\":8.7},"
     "{\"source\":\"tmdb\",\"value\":86,\"score\":86},"
+    "{\"source\":\"letterboxd\",\"value\":4.6,\"score\":92},"
     "{\"source\":\"tomatoes\",\"value\":89,\"score\":89},"
     "{\"source\":\"metacritic\",\"value\":82,\"score\":82},"
     "{\"source\":\"trakt\",\"value\":88,\"score\":88}]}";
@@ -149,7 +150,8 @@ int main(void) {
   usleep(300 * 1000);
 
   assert(extras_nota(EX_IMDB) == 87);
-  assert(extras_nota(EX_TMDB) == 860);
+  assert(extras_nota(EX_TMDB) == 86);
+  assert(extras_nota(EX_LETTERBOXD) == 46);
   assert(extras_nota(EX_TOMATOES) == 890);
   assert(extras_nota(EX_METACRITIC) == 820);
   assert(extras_nota(EX_TRAKT) == 880);

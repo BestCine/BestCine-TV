@@ -111,11 +111,17 @@ static unsigned long bcDohModoGen;
 int rede_dns_modo(void) {
   return __atomic_load_n(&bcDnsModo, __ATOMIC_ACQUIRE);
 }
+#ifdef NV_ANDROID
+extern void video_android_dns_modo(int modo);
+#endif
 void rede_definir_dns(int modo) {
   if (modo < REDE_DNS_CLOUDFLARE || modo > REDE_DNS_SISTEMA) modo = REDE_DNS_CLOUDFLARE;
   if (__atomic_exchange_n(&bcDnsModo, modo, __ATOMIC_ACQ_REL) != modo) {
     __atomic_add_fetch(&bcDohModoGen, 1, __ATOMIC_RELEASE);
   }
+#ifdef NV_ANDROID
+  video_android_dns_modo(modo);
+#endif
 }
 
 #ifndef NV_BESTCINE_URL
@@ -1732,6 +1738,10 @@ static int bcDohMarcarBloqueadoUrl(const char *url) {
   pthread_mutex_unlock(&bcDohTrava);
   return 1;
 }
+void rede_doh_forcar_url(const char *url) {
+  if (rede_dns_modo() == REDE_DNS_SISTEMA || !url || !*url) return;
+  bcDohMarcarBloqueadoUrl(url);
+}
 static void bcAplicarDoh(void *c, const char *url) {
   int modo = rede_dns_modo();
   unsigned long modGen = __atomic_load_n(&bcDohModoGen, __ATOMIC_ACQUIRE);
@@ -1917,26 +1927,32 @@ static int tmdbFallback(void *c, int r, const char *pedido) {
   return r;
 }
 static int bcDohFalhaTransporte(int r) {
-  return r == 6 || r == 7 || r == 28 || r == 35 || r == 52 || r == 55 || r == 56;
+  return r == 6 || r == 7 || r == 28 || r == 35 || r == 52 || r == 55 || r == 56 || r == 60;
 }
 static int bcPerformComDoh(void *c, const char *url, int permitirRetry) {
   int r = curl_perform(c);
-  // Se o pedido falhou na conexao/TLS/timeout:
+  // Se o pedido falhou na conexao/TLS/timeout (inclusive apos redirecionamento 301/302/307/308):
   // - Se estava usando IP do DoH (OPT_RESOLVE), rotaciona IP ou purga (-host:port) para o DNS do sistema.
-  // - DoH sob demanda: se falhou no DNS do sistema (6/7/35), ativa DoH so para este host e tenta uma vez.
+  // - DoH sob demanda: se falhou no DNS do sistema (NXDOMAIN, recusa, timeout/sinkhole, TLS),
+  //   ativa DoH para o host efetivo (inicial ou destino de redirect) e tenta uma vez.
   if (bcDohFalhaTransporte(r) && !redeCancelouLocal && curl_setopt_f) {
+    const char *alvo = url;
+    char *urlEfetiva = NULL;
+    if (curl_getinfo && !curl_getinfo(c, INFO_URL_FINAL, &urlEfetiva) && urlEfetiva && urlEfetiva[0]) {
+      alvo = urlEfetiva;
+    }
     BcDohTls *t = bcDohTls();
     if (t && t->hostPorta[0]) {
-      bcDohInvalidarUrl(url);
+      bcDohInvalidarUrl(alvo);
       if (permitirRetry) {
-        bcAplicarDoh(c, url);
+        bcAplicarDoh(c, alvo);
         r = curl_perform(c);
       } else {
         curl_setopt_f(c, OPT_RESOLVE, (void *)NULL);
       }
-    } else if ((r == 6 || r == 7 || r == 35) && bcDohMarcarBloqueadoUrl(url)) {
+    } else if (bcDohMarcarBloqueadoUrl(alvo)) {
       if (permitirRetry) {
-        bcAplicarDoh(c, url);
+        bcAplicarDoh(c, alvo);
         r = curl_perform(c);
       }
     }
@@ -3208,21 +3224,32 @@ int rede_url_final_tipo(const char *url, int segundos, const char *const *cab,
   Vigia vigia;
   void *c, *lista = NULL;
   char *fim = NULL;
+  char hopUrl[NV_MEDIA_URL_MAX];
   long http = 0;
   unsigned long prazoMs;
-  int r, ok, k;
+  int r = 0, ok, k, hop;
   if (status) *status = 0;
   if (mime && mimeTam) mime[0] = 0;
   if (corpo) *corpo = -1;
   if (dst && tam) dst[0] = 0;
   if (!url || !*url || !dst || !tam || tam > INT_MAX || !abrir() || !curl_getinfo) return 0;
   if (cab && cab[0] && (!slist_append || !slist_free)) return 0;
-  c = pegarHandle(url);
+  {
+    const char *exp = nv_media_url(url);
+    char *grande = nv_longa_expandir(exp);
+    const char *src = grande ? grande : exp;
+    if (!src || strlen(src) >= sizeof hopUrl) { free(grande); return 0; }
+    snprintf(hopUrl, sizeof hopUrl, "%s", src);
+    free(grande);
+  }
+  c = pegarHandle(hopUrl);
   if (!c) return 0;
-  curl_setopt(c, OPT_URL, url);
   curl_setopt(c, OPT_WRITEFUNCTION, receberSonda);
   curl_setopt(c, OPT_WRITEDATA, &s);
-  curl_setopt(c, OPT_FOLLOWLOCATION, (long)1);
+  // Redirecionamentos seguidos salto a salto (ate 10): garante que cada host de destino
+  // apos 301/302/303/307/308 receba DoH (CURLOPT_RESOLVE) em vez de cair no DNS bloqueado
+  // da operadora.
+  curl_setopt(c, OPT_FOLLOWLOCATION, (long)0);
   prazoMs = (unsigned long)(segundos > 0 ? segundos : 20) * 1000UL;
   opcoesComuns(c, prazoMs);
   ligarVigia(c, &vigia, prazoMs);
@@ -3231,13 +3258,37 @@ int rede_url_final_tipo(const char *url, int segundos, const char *const *cab,
   curl_setopt(c, OPT_RANGE, "0-63");
   for (k = 0; cab && cab[k]; k++) {
     void *nova = slist_append(lista, cab[k]);
-    if (!nova) { if (lista) slist_free(lista); soltarHandleR(c, 1, url); return 0; }
+    if (!nova) { if (lista) slist_free(lista); soltarHandleR(c, 1, hopUrl); return 0; }
     lista = nova;
   }
   if (lista) curl_setopt(c, OPT_HTTPHEADER, lista);
-  r = performTmdb(c, url);
-  curl_getinfo(c, INFO_RESPONSE_CODE, &http);
+  for (hop = 0; hop < 10; hop++) {
+    char *prox = NULL;
+    s.n = 0;
+    s.limitado = 0;
+    http = 0;
+    // Em saltos de redirect (hop > 0), aplica DoH proativamente quando o modo DoH estiver
+    // ativo, evitando esperar timeout de sinkhole da operadora antes do fallback.
+    if (hop > 0 && rede_dns_modo() != REDE_DNS_SISTEMA) {
+      bcDohMarcarBloqueadoUrl(hopUrl);
+    }
+    curl_setopt(c, OPT_URL, hopUrl);
+    r = performTmdb(c, hopUrl);
+    curl_getinfo(c, INFO_RESPONSE_CODE, &http);
+    if ((!r || (r == 23 && s.limitado)) && !redeCancelouLocal &&
+        (http == 301 || http == 302 || http == 303 || http == 307 || http == 308)) {
+      curl_getinfo(c, INFO_REDIRECT_URL, &prox);
+      if (prox && *prox &&
+          (!strncmp(prox, "http://", 7) || !strncmp(prox, "https://", 8)) &&
+          strlen(prox) < sizeof hopUrl) {
+        snprintf(hopUrl, sizeof hopUrl, "%s", prox);
+        continue;
+      }
+    }
+    break;
+  }
   curl_getinfo(c, INFO_URL_FINAL, &fim);
+  if (!fim || !*fim) fim = hopUrl;
   if (status) *status = (int)http;
   if (mime && mimeTam) {
     char *ct = NULL, *pv;
@@ -3262,11 +3313,11 @@ int rede_url_final_tipo(const char *url, int segundos, const char *const *cab,
   if (!ok) {
     char seg[120];
     printf("[rede] url final falhou: curl %d, HTTP %ld em %s\n", r, http,
-           rede_url_publica(url, seg, sizeof seg));
+           rede_url_publica(hopUrl, seg, sizeof seg));
     fflush(stdout);
   }
   if (lista) { curl_setopt(c, OPT_HTTPHEADER, (void *)0); slist_free(lista); }
-  soltarHandleR(c, r, url);
+  soltarHandleR(c, r, hopUrl);
   return ok;
 }
 
@@ -4117,6 +4168,7 @@ char *rede_baixar_trecho64_vigiado(const char *url, const char *headers,
         }
       }
       snprintf(current, sizeof current, "%s", redirected);
+      if (rede_dns_modo() != REDE_DNS_SISTEMA) bcDohMarcarBloqueadoUrl(current);
       continue;
     }
     if (!result && http == 206 && r.valid && !r.overflow &&
@@ -4237,6 +4289,7 @@ int rede_fluxo64(const char *url, const char *headers, int64_t start,
     curl_setopt(c, OPT_SSL_VERIFYPEER, (long)1);
     curl_setopt(c, OPT_SSL_VERIFYHOST, (long)2);
     if (discordCa[0]) curl_setopt(c, OPT_CAINFO, discordCa);
+    if (rede_dns_modo() != REDE_DNS_SISTEMA) bcDohMarcarBloqueadoUrl(current);
     curl_setopt(c, OPT_URL, current);
     curl_setopt(c, OPT_RANGE, range);
     curl_setopt(c, OPT_FOLLOWLOCATION, (long)0);
@@ -4268,6 +4321,7 @@ int rede_fluxo64(const char *url, const char *headers, int64_t start,
       if (strcmp(host, origin)) public_only = 1;
       if (!strncmp(current, "https://", 8) && !strncmp(redirected, "http://", 7)) downgraded = public_only = 1;
       snprintf(current, sizeof current, "%s", redirected);
+      if (rede_dns_modo() != REDE_DNS_SISTEMA) bcDohMarcarBloqueadoUrl(current);
       continue;
     }
     if (f.accepted) {

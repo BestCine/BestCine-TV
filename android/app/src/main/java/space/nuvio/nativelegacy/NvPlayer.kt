@@ -136,6 +136,9 @@ object NvPlayer {
         limitedNext = on == 1
         singleConnNext = on == 2
     }
+    @JvmStatic fun dnsModo(modo: Int) {
+        BestCineTvDohDns.setMode(modo)
+    }
     private var urlAtual = ""
     private var cabAtual = ""
     private var abriuEm = 0L
@@ -1368,8 +1371,10 @@ object NvPlayer {
         try {
             val parsedUrl = Uri.parse(url)
             val loopback = ParaleloDataSource.isLoopbackUri(parsedUrl)
-            val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15000).setReadTimeoutMs(if (loopback) 65000 else 20000)
+            val http = BestCineTvDohDns.httpDataSourceFactory(
+                connectTimeoutMs = 15000,
+                readTimeoutMs = if (loopback) 65000 else 20000,
+            )
             val props = HashMap<String, String>()
             var ua: String? = null
             for (linha in cabecalhos.split('\n')) {
@@ -1454,8 +1459,7 @@ object NvPlayer {
                 .setLoadErrorHandlingPolicy(PoliticaErroParalelo())
                 .setDataSourceFactory(if (limited) DefaultDataSource.Factory(act, r.origem) else LivePlaylistDataSource.Factory(
                     DefaultDataSource.Factory(act, r.origem),
-                    DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
-                        .setConnectTimeoutMs(2000).setReadTimeoutMs(2000)
+                    BestCineTvDohDns.httpDataSourceFactory(connectTimeoutMs = 2000, readTimeoutMs = 2000)
                         .setUserAgent(ua).setDefaultRequestProperties(props.filterKeys {
                             !it.equals("If-None-Match", true) && !it.equals("If-Modified-Since", true)
                         }),

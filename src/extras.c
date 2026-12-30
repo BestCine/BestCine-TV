@@ -695,8 +695,8 @@ static int aplicarMdblist(const char *id, const char *corpo, long tmdbId,
       if (f < 0) continue;
       if (pedidas) (*pedidas)++;
       if (f >= EX_METAUSER && !ajustes_nota_titulo(f)) continue;
-      v = js_num(p, fim, "score", -1.0);
-      if (v < 0.0) v = js_num(p, fim, "value", -1.0);
+      v = js_num(p, fim, "value", -1.0);
+      if (v < 0.0) v = js_num(p, fim, "score", -1.0);
       if (v < 0.0) v = js_num(p, fim, "rating", -1.0);
       if (v < 0.0) continue;
       if (publicarMdbNota(id, f, nf_cru(f, v), tmdbId, serie)) comNota++;
@@ -2586,7 +2586,7 @@ static void *lacoResumo(void *ignorado) {
           pthread_mutex_lock(&exrTrava);
           if (nv_perfil_sessao_atual(sessao)) { ExrVaga *g = exrVaga(id, 1);
             if (sin[0]) snprintf(g->r.sinopse, sizeof g->r.sinopse, "%s", sin);
-            if (!g->r.cru[EX_TMDB] && nota > 0.0) g->r.cru[EX_TMDB] = emDecimos(nota * 10.0); }
+            if (!g->r.cru[EX_TMDB] && nota > 0.0) g->r.cru[EX_TMDB] = nf_cru(EX_TMDB, nota); }
           pthread_mutex_unlock(&exrTrava);
         }
         free(corpo);
@@ -2618,8 +2618,8 @@ static void *lacoResumo(void *ignorado) {
               if (g && g->r.cru[f] > 0 && f == EX_TRAKT) { pthread_mutex_unlock(&exrTrava); continue; } }
             pthread_mutex_unlock(&exrTrava);
             if (cortado) break;
-            v = js_num(p, fim, "score", -1.0);
-            if (v < 0.0) v = js_num(p, fim, "value", -1.0);
+            v = js_num(p, fim, "value", -1.0);
+            if (v < 0.0) v = js_num(p, fim, "score", -1.0);
             if (v < 0.0) v = js_num(p, fim, "rating", -1.0);
             if (v < 0.0) continue;
             cru = nf_cru(f, v);

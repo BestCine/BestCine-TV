@@ -34,6 +34,7 @@
 #include "vazao.h"
 #include "ajustes.h"
 #include "proxyts.h"
+#include "proxydoh.h"
 #include "dts/dts_hls_tpk.h"
 #include "dts/dts_remux.h"
 #include "cdnlink.h"
@@ -449,6 +450,13 @@ static void abrirHost(const char *url, const char *cab) {
     snprintf(hostCab, sizeof hostCab, "%s", cab ? cab : "");
   }
   if (mfEsperarAntes(url, cab)) return;   // mfBombear abre quando a sonda responder
+  if (!mkvfix_e_url(url) && !proxyts_e_url(url) && !dts_tpk_e_url(url) && !proxydoh_e_url(url)) {
+    char dohUrl[256];
+    if (proxydoh_url(nv_media_url(url), cab, dohUrl, sizeof dohUrl)) {
+      hAbrir(dohUrl, "");
+      return;
+    }
+  }
   hAbrir(nv_media_url(url), cab);
 }
 
@@ -901,6 +909,7 @@ int video_tocar(const char *u) {
   memset(&mf, 0, sizeof mf); atomic_store(&mfRecusas, 0); atomic_store(&mfAviso, 0);
   hostUrl[0] = hostCab[0] = 0;
   mkvfix_parar();
+  proxydoh_parar();
   // player.c supplies !ehCanal(): live must not open side connections to
   // IPTV providers, which can evict the playing session at the next HLS window.
   reconPermitida = reconProxima; reconProxima = 0;
@@ -1892,6 +1901,7 @@ void video_parar(void) {
   temRoi = 0;
   memset(&mf, 0, sizeof mf);
   mkvfix_parar();
+  proxydoh_parar();
   capmkv_zerar();   // fio de capitulos em voo nao alimenta o proximo titulo
   audioPend = legPend = -1; comecou = 0; comecouEm = 0; audioComecou = 0; legReescrever = -1;
 #ifdef NV_TPK40

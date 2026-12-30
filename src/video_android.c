@@ -45,6 +45,7 @@
 #include "tex_cache.h"
 #include "velocidade.h"
 #include "redefit.h"
+#include "rede.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
 #include <stdio.h>
@@ -59,7 +60,7 @@
 
 static jclass    gCls;      // GlobalRef: FindClass de fio do SDL nao acha classe do app
 static jmethodID mAbrir, mParar, mPausar, mBuscar, mVolume, mJanela, mEscolher;
-static jmethodID mAbrirPosicao, mJanelaPronta, mLimitedConnections;
+static jmethodID mAbrirPosicao, mJanelaPronta, mLimitedConnections, mDnsModo;
 // 2.0.3 (opcional): abrirRetomada(url, cab, inicioMs, fracao, geracao). So o
 // percentual conhecido (retomada da conta, sem registro local): o Kotlin
 // aplica fracao/10000 da duracao do CONTAINER antes do primeiro quadro.
@@ -88,6 +89,8 @@ static int resolverMetodos(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return 0; }
   mLimitedConnections = (*env)->GetStaticMethodID(env, gCls, "limitedConnections", "(I)V");
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mLimitedConnections = NULL; }
+  mDnsModo = (*env)->GetStaticMethodID(env, gCls, "dnsModo", "(I)V");
+  if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); mDnsModo = NULL; }
   // Opcional: uma casca anterior ainda abre normalmente e recebe o seek
   // depois da duracao. A ausencia deste metodo nao derruba a ponte inteira.
   mAbrirPosicao = (*env)->GetStaticMethodID(env, gCls, "abrirPosicao", "(Ljava/lang/String;Ljava/lang/String;II)V");
@@ -266,6 +269,16 @@ static void kInt(jmethodID m, int v) {
   fimChamada(env);
 }
 
+void video_android_dns_modo(int modo) {
+  static int dnsEnviado = -1;
+  if (__atomic_load_n(&dnsEnviado, __ATOMIC_ACQUIRE) == modo) return;
+  JNIEnv *env = ambiente();
+  if (!env || !mDnsModo) return;
+  (*env)->CallStaticVoidMethod(env, gCls, mDnsModo, (jint)modo);
+  fimChamada(env);
+  __atomic_store_n(&dnsEnviado, modo, __ATOMIC_RELEASE);
+}
+
 static int precarregarVideo(const char *url, const char *cab, double segundos,
                             double pct, int buffer, int cacheMb, unsigned token,
                             const char *idiomaAudio, int kbps, int proximo) {
@@ -277,6 +290,7 @@ static int precarregarVideo(const char *url, const char *cab, double segundos,
   env = ambiente();
   metodo = proximo ? mPrepararProximo : mPreparar;
   if (!env || !metodo || !mPrepararEstado || !mCancelarPreparo || !mAbrirPreparada) return 0;
+  video_android_dns_modo(rede_dns_modo());
   inicioMs = isfinite(segundos) && segundos > 0.0 && segundos <= INT_MAX / 1000.0
                ? (int)(segundos * 1000.0) : 0;
   fracao = !inicioMs && isfinite(pct) && pct > 0.0 && pct < 100.0
@@ -916,6 +930,7 @@ int video_tocar_retomada(const char *u, double segundos, double pct) {
   conexaoUnicaAtual = limited || unica;
   conexaoUnicaProxima = 0;
   int modoConex = limited ? 1 : (unica ? 2 : 0);
+  video_android_dns_modo(rede_dns_modo());
   if (mLimitedConnections && modoConex != limitedEnviado) {
     kInt(mLimitedConnections, modoConex); limitedEnviado = modoConex;
   }

@@ -289,7 +289,7 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
         const CatEp *ep = cat_episodio(idxItem, k);
         if (ep && ep->temporada == epTemp && ep->episodio == epEp) {
           cru[EX_IMDB] = ep->notaImdb;      // x10, como o IMDb do titulo
-          cru[EX_TMDB] = ep->nota * 10;     // a escala do site (79 = 7,9 -> 790)
+          cru[EX_TMDB] = ep->nota;          // x10 na escala 0..10 (79 = 7,9)
           break;
         }
       }

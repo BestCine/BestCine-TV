@@ -83,11 +83,42 @@ jobs:
       - name: Use linux/arm instead of linux/arm/v5
         run: sed -i 's#linux/arm/v5#linux/arm#g' tools/tpk.sh
 
+      - name: Prepare temporary local.properties from GitHub Secrets
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          BESTCINE_CLIENT_SECRET: ${{ secrets.BESTCINE_CLIENT_SECRET }}
+          BESTCINE_SERVER_URL: ${{ secrets.BESTCINE_SERVER_URL }}
+          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
+          NUVIO_SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+          NUVIO_SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
+        run: |
+          umask 077
+          {
+            [ -n "$TRAKT_CLIENT_ID" ] && printf 'TRAKT_CLIENT_ID=%s\n' "$TRAKT_CLIENT_ID"
+            [ -n "$TRAKT_CLIENT_SECRET" ] && printf 'TRAKT_CLIENT_SECRET=%s\n' "$TRAKT_CLIENT_SECRET"
+            [ -n "$SIMKL_CLIENT_ID" ] && printf 'SIMKL_CLIENT_ID=%s\n' "$SIMKL_CLIENT_ID"
+            [ -n "$TMDB_API_KEY" ] && printf 'TMDB_API_KEY=%s\n' "$TMDB_API_KEY"
+            [ -n "$BESTCINE_CLIENT_SECRET" ] && printf 'BESTCINE_CLIENT_SECRET=%s\n' "$BESTCINE_CLIENT_SECRET"
+            [ -n "$BESTCINE_SERVER_URL" ] && printf 'BESTCINE_SERVER_URL=%s\n' "$BESTCINE_SERVER_URL"
+            [ -n "$DISCORD_CLIENT_ID" ] && printf 'DISCORD_CLIENT_ID=%s\n' "$DISCORD_CLIENT_ID"
+            [ -n "$NUVIO_SUPABASE_URL" ] && printf 'NUVIO_SUPABASE_URL=%s\n' "$NUVIO_SUPABASE_URL"
+            [ -n "$NUVIO_SUPABASE_ANON_KEY" ] && printf 'NUVIO_SUPABASE_ANON_KEY=%s\n' "$NUVIO_SUPABASE_ANON_KEY"
+            printf 'SIMKL_APP_NAME=BestCine\n'
+          } > local.properties
+
       - name: Build the TPK
         run: |
+          trap 'rm -f local.properties' EXIT
           export PATH="$DOTNET_ROOT:$PATH"
           set -o pipefail
           bash tools/tpk.sh 2>&1 | tee build.log
+
+      - name: Cleanup temporary local.properties
+        if: always()
+        run: rm -f local.properties
 
       - name: Save static dependencies cache
         if: always()

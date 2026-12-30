@@ -17,9 +17,9 @@ typedef struct {
 static const Fonte F[EX_NFONTES] = {
   /* EX_TRAKT      */ { "Trakt",                 100, NF_PUBLICO,  5, 2, 1, 0 },
   /* EX_IMDB       */ { "IMDb",                   10, NF_PUBLICO,  0, 0, 1, 0 },
-  /* EX_TMDB       */ { "TMDB",                  100, NF_PUBLICO,  6, 5, 0, 1 },
+  /* EX_TMDB       */ { "TMDB",                   10, NF_PUBLICO,  6, 5, 0, 1 },
   /* EX_TOMATOES   */ { "Rotten Tomatoes",       100, NF_CRITICA,  1, 1, 1, 1 },
-  /* EX_AUDIENCE   */ { "Popcornmeter",          100, NF_PUBLICO,  2, 4, 0, 1 },
+  /* EX_AUDIENCE   */ { "Popcornmeter",          100, NF_PUBLICO,  2, 4, 1, 1 },
   /* EX_METACRITIC */ { "Metacritic",            100, NF_CRITICA,  3, 3, 0, 1 },
   /* EX_LETTERBOXD */ { "Letterboxd",              5, NF_PUBLICO,  7, 6, 0, 1 },
   /* EX_METAUSER   */ { "Metacritic",             10, NF_PUBLICO,  4, 8, 0, 1 },
@@ -56,11 +56,14 @@ int nf_prioridade_ord(int f, int letterFirst) {
   return f == EX_LETTERBOXD ? -1 : nf_prioridade(f);
 }
 
-// Decimos da nota crua. O IMDb e 0..10, mas o MDBList as vezes manda 0..100
-// (80 = 8,0): sem isto vira "80%" / "80.0".
+// Decimos da nota crua na escala nativa de cada fonte. O MDBList as vezes manda
+// 0..100 (80 = 8,0 no IMDb/TMDB/MAL; 92 = 4,6 no Letterboxd; 88 = 3,5 no Ebert):
+// convertemos de volta para a escala nativa para nunca sair "%" indevido.
 int nf_cru(int f, double v) {
   int n;
-  if (f == EX_IMDB && v > 10.0) v /= 10.0;
+  if ((f == EX_IMDB || f == EX_TMDB || f == EX_MAL) && v > 10.0) v /= 10.0;
+  if (f == EX_LETTERBOXD && v > 5.0) v /= 20.0;
+  if (f == EX_EBERT && v > 4.0) v /= 25.0;
   n = (int)(v * 10.0 + 0.5);
   return n < 0 ? 0 : n > 1000 ? 1000 : n;
 }

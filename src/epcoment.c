@@ -237,7 +237,7 @@ void epcoment_desenhar(GfxRect r, float a) {
     int cru[EX_NFONTES]={0}; unsigned char querer[EX_NFONTES]={0};
     cru[EX_TRAKT]=notas.nota*10; querer[EX_TRAKT]=1;
     cru[EX_IMDB]=notaImdb; querer[EX_IMDB]=ajustes_nota_episodio(EX_IMDB);
-    cru[EX_TMDB]=notaTmdb*10; querer[EX_TMDB]=ajustes_nota_episodio(EX_TMDB);
+    cru[EX_TMDB]=notaTmdb; querer[EX_TMDB]=ajustes_nota_episodio(EX_TMDB);
     NotasPlano plano; notasui_planejar(&plano,cru,kx-x-10,0,querer);
     notasui_desenhar_linha(&plano,x,r.y+223,a);
   }

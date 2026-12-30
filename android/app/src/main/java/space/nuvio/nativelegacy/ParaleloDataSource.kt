@@ -102,8 +102,8 @@ class ParaleloDataSource(
     private val medidor: PassivoMedidor? = null,
     private val token: Long = 0L,
     private val destinos: DestinosAddon? = null,
-    // Injetaveis para os testes de falha/cancelamento; producao usa a rede real.
-    private val novaConexao: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    // Injetaveis para os testes de falha/cancelamento; producao usa DoH quando ativo.
+    private val novaConexao: (URL) -> HttpURLConnection = { BestCineTvDohDns.openConnection(it) },
     private val dormir: (Long) -> Unit = { Thread.sleep(it) },
 ) : BaseDataSource(true) {
 
@@ -300,8 +300,9 @@ class ParaleloDataSource(
                 u = URL(u, loc)
                 return@repeat
             }
-            if (ehUrlConexaoUnica(c.url) || ehAcceptRangesInvalido(c)) conexaoUnicaDetectada = true
-            Estat.hostDe(c.url)
+            val urlLogica = BestCineTvDohDns.logicalUrl(c)
+            if (ehUrlConexaoUnica(urlLogica) || ehAcceptRangesInvalido(c)) conexaoUnicaDetectada = true
+            Estat.hostDe(urlLogica)
             return c
         }
         throw IOException("redirecionamentos demais")
@@ -357,7 +358,7 @@ class ParaleloDataSource(
             conexaoUnicaDetectada = false
         }
         val c = conectarComRetry(original, ini, ultimo, 0L)
-        if (c.responseCode in 200..299) destinos?.lembrar(chave, c.url, totalDe(c), conexaoUnicaDetectada)
+        if (c.responseCode in 200..299) destinos?.lembrar(chave, BestCineTvDohDns.logicalUrl(c), totalDe(c), conexaoUnicaDetectada)
         return c
     }
 
@@ -444,7 +445,7 @@ class ParaleloDataSource(
                 // 206 so da sonda (quando enviamos fim limitado): reabre continuo ate o fim da janela pedida.
                 if (code == 206 && !jaEhUnica && (pedido == C.LENGTH_UNSET.toLong() || pedido > PRIMEIRO)) {
                     // A sonda acabou de resolver o destino: reabre nele.
-                    val alvo = c.url
+                    val alvo = BestCineTvDohDns.logicalUrl(c)
                     desconectar(c)
                     unicaCon = conectarComRetry(alvo, pos,
                         if (pedido == C.LENGTH_UNSET.toLong()) -1 else pos + pedido - 1)
@@ -459,7 +460,7 @@ class ParaleloDataSource(
                 }
                 unicaIn = uc.inputStream
                 Estat.conexoes.incrementAndGet()
-                unicaOrigem = PassivoMedidor.origemDe(uc.url)
+                unicaOrigem = PassivoMedidor.origemDe(BestCineTvDohDns.logicalUrl(uc))
                 if (code == 200 && pos > 0) unicaIn!!.skip(pos)   // servidor ignorou Range
                 aberto = true
                 transferStarted(dataSpec)
@@ -472,7 +473,7 @@ class ParaleloDataSource(
             desconectar(c)
             throw HttpDataSource.InvalidResponseCodeException(code, msg, null, hdr, dataSpec, ByteArray(0))
         }
-        urlFinal = c.url
+        urlFinal = BestCineTvDohDns.logicalUrl(c)
         fim = if (pedido != C.LENGTH_UNSET.toLong()) minOf(total, pos + pedido) else total
         // No fim do arquivo a sonda le so a sua parte (o pedido dela ja foi ate
         // PRIMEIRO; o resto daquela resposta e descartado ao desconectar).
@@ -511,7 +512,7 @@ class ParaleloDataSource(
         val teto = if (limite >= 0) limite else if (esperado > 0) esperado else -1L
         val cap = if (teto > 0) teto.coerceAtMost(Int.MAX_VALUE.toLong()) else pedaco.toLong()
         val out = java.io.ByteArrayOutputStream(cap.toInt())
-        val origem = PassivoMedidor.origemDe(c.url)
+        val origem = PassivoMedidor.origemDe(BestCineTvDohDns.logicalUrl(c))
         conferirCancelamento()
         c.inputStream.use { inp ->
             val tmp = ByteArray(64 * 1024)

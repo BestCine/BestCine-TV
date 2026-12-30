@@ -13,10 +13,15 @@ static void texto(int f, int cru, int vg, int longo, const char *esp) {
 }
 
 int main(void) {
-  // IMDb: 0..10 and 0..100 provider payloads both give 8.0; others unchanged.
+  // IMDb/TMDB/Letterboxd: native and 0..100 provider payloads both convert to native scale.
   assert(nf_cru(EX_IMDB, 8.0) == 80 && nf_cru(EX_IMDB, 80.0) == 80);
+  assert(nf_cru(EX_TMDB, 8.7) == 87 && nf_cru(EX_TMDB, 87.0) == 87);
+  assert(nf_cru(EX_LETTERBOXD, 4.6) == 46 && nf_cru(EX_LETTERBOXD, 92.0) == 46);
   texto(EX_IMDB, nf_cru(EX_IMDB, 80.0), 0, 0, "8.0");
   texto(EX_IMDB, nf_cru(EX_IMDB, 8.0), 0, 0, "8.0");
+  texto(EX_TMDB, nf_cru(EX_TMDB, 87.0), 1, 0, "8,7");
+  texto(EX_LETTERBOXD, nf_cru(EX_LETTERBOXD, 92.0), 1, 0, "4,6");
+  texto(EX_LETTERBOXD, nf_cru(EX_LETTERBOXD, 92.0), 1, 1, "4,6/5");
   assert(nf_cru(EX_TRAKT, 80.0) == 800);
 
   int i;
@@ -77,8 +82,8 @@ int main(void) {
   // a linha de fabrica de hoje: IMDb, Rotten Tomatoes, Trakt, nessa ordem
   assert(nf_posicao(EX_IMDB) < nf_posicao(EX_TOMATOES));
   assert(nf_posicao(EX_TOMATOES) < nf_posicao(EX_TRAKT));
-  assert(nf_padrao_titulo(EX_IMDB) && nf_padrao_titulo(EX_TOMATOES) && nf_padrao_titulo(EX_TRAKT));
-  assert(!nf_padrao_titulo(EX_TMDB) && !nf_padrao_titulo(EX_MAL) && !nf_padrao_titulo(EX_AUDIENCE));
+  assert(nf_padrao_titulo(EX_IMDB) && nf_padrao_titulo(EX_TOMATOES) && nf_padrao_titulo(EX_AUDIENCE) && nf_padrao_titulo(EX_TRAKT));
+  assert(!nf_padrao_titulo(EX_TMDB) && !nf_padrao_titulo(EX_MAL));
   assert(!nf_precisa_mdblist(EX_IMDB) && !nf_precisa_mdblist(EX_TRAKT));
   assert(nf_precisa_mdblist(EX_TOMATOES) && nf_precisa_mdblist(EX_MAL));
   // IMDb e a ultima a sair
