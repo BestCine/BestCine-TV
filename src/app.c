@@ -6609,6 +6609,15 @@ void app_atualizar(float dt, Uint32 agora) {
       // Give the same-source watchdog its normal four-second lead over failover.
       if (paradoMs > NV_LS_PARADO_MS) travaMs = paradoMs + 4000u;
     }
+#else
+    if (player_carregando() && espera > travaMs) travaMs = espera;
+    if (bufferMs && !player_carregando()) {
+      // Smart TVs (Tizen TPK / webOS): tolerancia maior durante buffering real
+      // de canal ao vivo (alinhado ao Android TV), evitando "Conexao caiu"
+      // prematuro aos 8s enquanto os segmentos iniciais ainda estao chegando.
+      paradoMs = 20000u;
+      travaMs = 24000u;
+    }
 #endif
     int morta = player_fonte_falhou() || video_falhou() ||
         (player_carregando() && desde > prazo && video_buffer_fim() <= 0.5) ||

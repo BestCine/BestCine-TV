@@ -2105,7 +2105,7 @@ static int hostOcioso(const char *url, unsigned long agora) {
 // adota (curl_easy_reset preserva as conexoes). So adota dentro de
 // REDE_ESTAC_VALE_MS: conexao parada demais pode ter morrido sem aviso (ver
 // REDE_OCIOSO_PADRAO_MS acima), e ai o pedido esperaria o prazo inteiro.
-#define REDE_ESTAC_MAX 3
+#define REDE_ESTAC_MAX 6
 #define REDE_ESTAC_HOSTS 6
 #define REDE_ESTAC_VALE_MS 15000UL
 typedef struct { void *c; unsigned long ms; int nh; char h[REDE_ESTAC_HOSTS][96]; } Estac;
@@ -3447,6 +3447,28 @@ int rede_aquecer_lote(const char *const *origens, int n, unsigned *ms) {
   return rede_aquecer_job(origens, n, ms, NULL);
 }
 
+void rede_estacionar_handle_fio(const char *url1, const char *url2) {
+  void *c;
+  char ok[2][96];
+  int nok = 0;
+  if (!curl_reset) return;
+  pthread_once(&handleUma, handleCriarChave);
+  c = pthread_getspecific(handleChave);
+  if (!c) return;
+  if (url1 && *url1) {
+    hostDaUrl(url1, ok[nok], sizeof ok[nok]);
+    if (ok[nok][0]) nok++;
+  }
+  if (url2 && *url2) {
+    hostDaUrl(url2, ok[nok], sizeof ok[nok]);
+    if (ok[nok][0] && (nok == 0 || strcmp(ok[0], ok[nok]) != 0)) nok++;
+  }
+  if (nok <= 0) return;
+  pthread_setspecific(handleChave, NULL);
+  hostsEsquecer();
+  estacionar(c, ok, nok);
+}
+
 char *rede_postar(const char *url, int segundos, const char *const *cab,
                   const char *corpo) {
   return rede_postar_st(url, segundos, cab, corpo, NULL);
@@ -4446,6 +4468,9 @@ char *rede_baixar_trecho64_final(const char *u, const char *h, int64_t s, int64_
   if (f) f[0] = 0;
   if (x) *x = 0;
   return rede_baixar_trecho64_cab(u, h, s, e, n, t, st, c);
+}
+void rede_estacionar_handle_fio(const char *url1, const char *url2) {
+  (void)url1; (void)url2;
 }
 #endif
 

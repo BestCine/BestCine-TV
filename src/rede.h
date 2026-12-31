@@ -480,6 +480,10 @@ const char *rede_ultimo_erro(void);
 // abriram. Chamar de um fio descartavel; no .wgt nao faz nada (devolve 0).
 int rede_aquecer_lote(const char *const *origens, int n, unsigned *ms);
 int rede_aquecer_job(const char *const *origens, int n, unsigned *ms, RedeJob *job);
+// Estaciona o handle limpo (Keep-Alive) do fio atual para reuso por outro fio
+// descartavel (ex.: proxydoh em segmentos HLS). Nao faz nada se o ultimo pedido
+// falhou ou foi abortado (o handle ja foi descartado por soltarHandleR).
+void rede_estacionar_handle_fio(const char *url1, const char *url2);
 const char *rede_url_publica(const char *url, char *dst, unsigned tam);
 
 // URL DE IMAGEM/META PARA LOG, mais util que rede_url_publica mas igualmente

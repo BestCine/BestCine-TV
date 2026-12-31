@@ -858,6 +858,7 @@ static void responderPlaylistHls(int sock, DohSess *s, const char *url, const ch
       return;
     }
   }
+  rede_estacionar_handle_fio(url, fin[0] ? fin : NULL);
   if (!hlsReescrever(s, bruto, brutoLen, fin[0] ? fin : url, &reescrito, &reLen)) {
     free(bruto);
     responderErro(sock, 502, "Bad Gateway", 0);
@@ -950,6 +951,9 @@ static void atenderHls(int sock, DohSess *s, const char *subPath, const char *ra
       rede_doh_forcar_url(alvoUrl);
       rc = rede_fluxo64(alvoUrl, cab, e.prox, hlsSegSink, &e,
                         &tot, &st, &s->cancelar, NULL, &cross, 15000L, &veio);
+      if (rc == 0 && !e.falhouEnvio && !s->cancelar) {
+        rede_estacionar_handle_fio(alvoUrl, NULL);
+      }
       if (e.falhouEnvio || s->cancelar || rc == 0 || rc == 1) break;
       if (tent == 0 && !e.cabFeito && !s->cancelar) {
         dormirMs(s, 150);
