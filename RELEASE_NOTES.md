@@ -1,17 +1,17 @@
-## 📺 BestCine TV v1.1.39 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.40 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.39)
-- **Melhorias no DNS Anti-Bloqueio (DoH):**
-  - Aprimoramentos de estabilidade e compatibilidade no carregamento e reprodução de mídia em Smart TVs (Samsung Tizen, LG webOS e Android TV / Google TV / Fire TV).
-- **Notas no formato original de cada fonte (igual ao BestCine PC/Celular):**
-  - Avaliações do **TMDB** e **IMDb** agora exibidas na escala original **`0–10`** (ex.: `8,7`), mantendo **Rotten Tomatoes** e **Popcornmeter** em **`%`** e **Metacritic** em **`0–100`**.
-- **Diagnóstico de rede:**
-  - Registros mais claros no painel de logs pela rede local para facilitar a identificação de falhas de conexão e reprodução.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.40)
+- **Correção de conexão HTTPS e Debrid no Android TV / Google TV / Fire TV:**
+  - Corrigido problema introduzido na `v1.1.39` que causava a mensagem *"Sua conexão não chegou até a fonte."* ao reproduzir fontes **HTTPS** (incluindo serviços **Debrid** e transmissões multi-conexão) no Android TV com o DNS Anti-Bloqueio ativo.
+  - A pilha de rede do player Android TV agora mantém o hostname e o handshake TLS/SNI 100% nativos em todas as conexões, preservando compatibilidade e desempenho com qualquer modo de DNS selecionado em Ajustes.
+- **Melhorias acumuladas da `v1.1.39` mantidas em todas as Smart TVs:**
+  - Estabilidade e compatibilidade aprimoradas no carregamento de mídia em Samsung Tizen, LG webOS e Android TV / Google TV / Fire TV.
+  - Notas no formato original de cada fonte (**TMDB** e **IMDb** em `0–10`, **Rotten Tomatoes** e **Popcornmeter** em `%`, **Metacritic** em `0–100`).
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões da conta **BestCine**, **Trakt** e **Simkl** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 
