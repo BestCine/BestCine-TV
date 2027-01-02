@@ -914,11 +914,23 @@ int video_tocar(const char *u) {
   // IPTV providers, which can evict the playing session at the next HLS window.
   reconPermitida = reconProxima; reconProxima = 0;
   conexaoUnicaAtual = conexaoUnicaProxima; conexaoUnicaProxima = 0;
+#ifdef NV_TPK40
+  // No Tizen 4/5.5 (P2pMotor40), leituras laterais concorrentes em 127.0.0.1
+  // competem com o leitor principal do MonoTorrent durante abertura/retomada.
+  { int p2p40 = nv_recon_url_p2p(urlAtual);
+    if (reconPermitida && !conexaoUnicaAtual && !p2p40) capmkv_iniciar(urlAtual);
+    else capmkv_zerar();
+    mkvGeracao++; mkvN = 0; faixasNovas = 0; mkvOlhou = 0; mkvSondarJa = 0;
+    mkvNaoMkv = !reconPermitida || conexaoUnicaAtual || p2p40;
+    // Um fio da fonte anterior ainda na rede ve a geracao mudada e descarta.
+    mkvEstado = urlAtual[0] && reconPermitida && !conexaoUnicaAtual && !p2p40 ? 1 : 0; }
+#else
   if (reconPermitida && !conexaoUnicaAtual) capmkv_iniciar(urlAtual);
   else capmkv_zerar();
   mkvGeracao++; mkvN = 0; faixasNovas = 0; mkvOlhou = 0; mkvSondarJa = 0; mkvNaoMkv = !reconPermitida || conexaoUnicaAtual;
   // Um fio da fonte anterior ainda na rede ve a geracao mudada e descarta.
   mkvEstado = urlAtual[0] && reconPermitida && !conexaoUnicaAtual ? 1 : 0;
+#endif
   pausaPedida = 0; reconPausa = -1;
   nv_recon_zerar(&recon);
   reconIniciou = 0; reconErroPend = 0; reconLinhaRede = 0;

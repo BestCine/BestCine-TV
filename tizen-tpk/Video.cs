@@ -142,6 +142,8 @@ namespace NuvioTpk
         Task<bool> liberacao = Task.FromResult(true);
         internal int PrazoPararMs = 8000;
         internal int PrazoBuscarMs = 15000;
+        internal int PrazoBuscarP2pMs = 45000;
+        bool urlP2p;
 
         public Video(Func<Display> fazDisplay, Action<Action> principal, string dados, int telaW, int telaH)
         {
@@ -462,6 +464,9 @@ namespace NuvioTpk
             posMs = 0; acabou = false; Interlocked.Increment(ref posGer);
             buscando = false; buscaPend = pausaPend = -1;
             aspectoRecusado = false;
+            urlP2p = !string.IsNullOrEmpty(url) &&
+                     url.StartsWith("http://127.0.0.1:", StringComparison.OrdinalIgnoreCase) &&
+                     url.IndexOf("/stream/", StringComparison.OrdinalIgnoreCase) >= 0;
 #if NV_TPK40
             opening = true;
 #endif
@@ -705,7 +710,8 @@ namespace NuvioTpk
             try {
                 var busca = p.SetPlayPositionAsync(ms, false);
                 _ = busca.ContinueWith(t => { var _e = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                if (await Task.WhenAny(busca, Task.Delay(PrazoBuscarMs)) != busca) {
+                int prazo = urlP2p ? Math.Max(PrazoBuscarMs, PrazoBuscarP2pMs) : PrazoBuscarMs;
+                if (await Task.WhenAny(busca, Task.Delay(prazo)) != busca) {
                     expirou = true; // Nao aceitar comandos neste player ate a troca.
                     Log("buscar: prazo vencido");
                     Preso(minha, buscaPend >= 0 ? buscaPend : ms);

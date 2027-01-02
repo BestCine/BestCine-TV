@@ -1,17 +1,16 @@
-## 📺 BestCine TV v1.1.41 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
+## 📺 BestCine TV v1.1.42 — Smart TVs (LG webOS, Samsung Tizen e Android TV / Google TV / Fire TV)
 
 Aplicativo cliente de mídia open-source em **C / SDL2 / OpenGL ES 2** para Smart TVs (60 FPS), configurável pelo usuário e baseado no projeto **[iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy)** sob licença **GPL-3.0**.
 
 ### 🌐 Portal Oficial de Downloads
 👉 **https://bestcine.github.io**
 
-### ✨ Novidades, Melhorias e Correções desta versão (v1.1.41)
-- **Reuso de conexão HTTP (Keep-Alive) em transmissões HLS nas Smart TVs (Samsung Tizen e LG webOS):**
-  - O proxy local de mídia das Smart TVs agora estaciona e reaproveita conexões HTTP limpas entre a playlist `.m3u8` e os segmentos de vídeo (`.ts`/`.m4s`), eliminando a reabertura de conexão TCP a cada segmento.
-  - Resultado: abertura mais rápida, troca de canais mais ágil e reprodução estável mesmo em rotas com latência mais elevada.
-- **Tolerância de buffering aprimorada em TV ao Vivo na Samsung Tizen e LG webOS:**
-  - Alinhada a tolerância de buffering real em canais ao vivo ao comportamento do Android TV, evitando o aviso prematuro de *"Conexão caiu, reconectando…"* durante o carregamento inicial do buffer.
-  - Quedas reais de fluxo, fim de stream (EOF) e congelamentos sem buffering continuam com reconexão automática imediata.
+### ✨ Novidades, Melhorias e Correções desta versão (v1.1.42)
+- **Retomada (Continuar assistindo) e busca (seek) em P2P corrigidos no Samsung Tizen 4.0–5.5 (`NuvioTpk40`):**
+  - Leituras pequenas já em cache (até `512 KB`) agora são atendidas diretamente do disco sem cancelar o leitor ativo durante a retomada ou busca inicial no vídeo.
+  - O ponteiro de leitura do motor P2P (`LastReadPos`) passa a ser atualizado antes do `Seek`, impedindo que o controle de janela reduza a taxa de download para `4 KB/s` no meio da retomada.
+  - Evitadas sondas laterais de cabeçalho MKV contra o servidor P2P local do Tizen 4.0–5.5 que interrompiam o stream durante a busca inicial.
+  - Ajustada a tolerância de tempo de busca especificamente para streams P2P no Tizen 4.0–5.5 (`45s` no TPK / `50s` no controle de voo), mantendo streams HTTP inalterados (`15s` / `20s`), com retentativa automática na retomada inicial.
 - **Persistência de login após atualizações:**
   - Mantida a persistência das sessões da conta **BestCine**, **Trakt** e **Simkl** após atualizações em Android TV, Fire TV, LG webOS e Samsung Tizen.
 

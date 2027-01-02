@@ -1429,6 +1429,46 @@ namespace NuvioTpk
                 }
             }
 
+            bool TryReadCachedRangeFromDisk(ActiveStreamState st, long start, int length, out byte[] data)
+            {
+                data = null;
+                if (length <= 0 || length > 512 * 1024) return false;
+                var mgr = st.Manager;
+                var bf = mgr.Bitfield;
+                int pieceLen = mgr.PieceLength;
+                if (bf == null || pieceLen <= 0) return false;
+
+                int pIni = (int)Math.Max(st.File.StartPieceIndex, (st.File.OffsetInTorrent + start) / pieceLen);
+                int pFim = (int)Math.Min(st.File.EndPieceIndex, (st.File.OffsetInTorrent + start + length - 1) / pieceLen);
+                for (int p = pIni; p <= pFim; p++)
+                {
+                    if (p < 0 || p >= bf.Length || !bf[p]) return false;
+                }
+                lock (st.EvictedLock)
+                {
+                    if (st.EvictedPieces.Count > 0)
+                    {
+                        for (int p = pIni; p <= pFim; p++)
+                        {
+                            if (st.EvictedPieces.Contains(p)) return false;
+                        }
+                    }
+                }
+
+                try
+                {
+                    byte[] buf = new byte[length];
+                    int got = pieceWriter.ReadAsync(st.File, start, buf, 0, length).GetAwaiter().GetResult();
+                    if (got != length) return false;
+                    data = buf;
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
             async Task HandleClientAsync(TcpClient client, CancellationToken engineCt)
             {
                 using (client)
@@ -1496,6 +1536,16 @@ namespace NuvioTpk
                         }
 
                         long contentLen = total > 0 ? (end - start + 1) : 0;
+
+                        // Probes curtos (cabecalho, moov/Cues no fim, verificacoes paralelas) cujas
+                        // pecas ja estejam em disco sao atendidos direto do PieceFilesWriter sem
+                        // cancelar o leitor principal do player nem deslocar o StreamingPiecePicker.
+                        byte[] cachedProbe = null;
+                        if (method == "GET" && contentLen > 0 && contentLen <= 512 * 1024)
+                        {
+                            TryReadCachedRangeFromDisk(st, start, (int)contentLen, out cachedProbe);
+                        }
+
                         var sb = new StringBuilder();
                         sb.Append(isRange ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
                         sb.Append("Content-Type: ").Append(st.ContentType).Append("\r\n");
@@ -1509,12 +1559,24 @@ namespace NuvioTpk
                         await net.WriteAsync(hdrBytes, 0, hdrBytes.Length, engineCt).ConfigureAwait(false);
                         if (method == "HEAD" || contentLen <= 0) return;
 
+                        if (cachedProbe != null)
+                        {
+                            await net.WriteAsync(cachedProbe, 0, cachedProbe.Length, engineCt).ConfigureAwait(false);
+                            return;
+                        }
+
                         CancellationTokenSource readerCts = st.BeginReader();
                         bool acquired = false;
                         try
                         {
                             await st.ReadLock.WaitAsync(readerCts.Token).ConfigureAwait(false);
                             acquired = true;
+
+                            // Atualiza o cursor principal ANTES do Seek/ReadAsync para que ManterJanelaAsync
+                            // nao meca aheadBytes na posicao antiga (ex.: 0) e re-estrangule o download para
+                            // 4 KB/s enquanto o player aguarda as pecas do ponto de retomada/seek.
+                            if (start < total - TAIL_KEEP_BYTES || start == 0)
+                                Interlocked.Exchange(ref st.LastReadPos, start);
 
                             // Se o download estava desacelerado e o player deu seek, libera velocidade ja
                             if (st.DownloadThrottled)

@@ -259,7 +259,8 @@ static int    vooAtivo, vooTentativas;
 static double vooAlvo;
 static Uint32 vooDesde, vooLivreEm, vooRetryEm;
 static unsigned vooFalhas, vooGer;
-#define VOO_PRAZO_MS   20000u   // the host gives up at 15 s and reconnects
+#define VOO_PRAZO_MS     20000u   // the host gives up at 15 s and reconnects
+#define VOO_PRAZO_P2P_MS 50000u   // P2P local pode levar mais tempo para baixar a peca do seek
 #define VOO_PERTO_S    3.0      // landed: position within this of the target
 #define VOO_LIVRE_MS   1500u    // or this long after the TV stopped seeking
 // Elapsed ms, never negative. `agora` is the frame clock (taken once, before
@@ -2067,6 +2068,9 @@ static int prebuscaCabe(const char *url) {
   const char *pref = ling_legenda();
   const Stream *s = stream_item(stream_atual());
   if (mini || ehCanal() || !url || !*url || xtream_url_limitada(url) || video_conexao_unica_atual()) return 0;
+#ifdef NV_TPK40
+  if (nv_recon_url_p2p(url)) return 0;
+#endif
   if (!pref || !*pref || !strcasecmp(pref, "none")) return 0;
   if (s && strcmp(s->url, url)) s = NULL;     // torrent resolvido: a url e outra
   if (s && s->mp4) return 0;
@@ -4215,9 +4219,10 @@ static void vooPasso(Uint32 agora) {
     return;
   }
   if (video_busca_em_voo()) {
+    unsigned prazo = nv_recon_url_p2p(video_url_atual()) ? VOO_PRAZO_P2P_MS : VOO_PRAZO_MS;
     vooLivreEm = 0;
-    if (vooDecorrido(agora, vooDesde) > VOO_PRAZO_MS) {
-      printf("[seek] gave up waiting: no confirmation in %u ms, staying at %.1f\n", VOO_PRAZO_MS, video_pos());
+    if (vooDecorrido(agora, vooDesde) > prazo) {
+      printf("[seek] gave up waiting: no confirmation in %u ms, staying at %.1f\n", prazo, video_pos());
       fflush(stdout);
       player_toast_ex("Seek failed", 3500u, "pl_triangle-alert", 1);
       vooAtivo = 0;
@@ -4975,8 +4980,13 @@ void player_atualizar(float dt, Uint32 agora) {
 #else
       retomadaAplicada=1;
       if(retomarFonteSeg>=0.0 || retomarPct>0) {
+        double alvoRet = retomarFonteSeg >= 0.0 ? retomarFonteSeg : d*retomarPct/100.0;
         marco("abrir: seek para o ponto salvo");
-        video_buscar(retomarFonteSeg >= 0.0 ? retomarFonteSeg : d*retomarPct/100.0);
+        video_buscar(alvoRet);
+#ifdef NV_TPK40
+        vooAtivo = 1; vooAlvo = alvoRet; vooDesde = SDL_GetTicks(); vooLivreEm = vooRetryEm = 0;
+        vooTentativas = 0; vooFalhas = video_busca_falhas(); vooGer = fonteAcaoGeracao;
+#endif
       }
 #endif
     }
